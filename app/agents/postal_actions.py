@@ -1576,7 +1576,7 @@ def cancel_draft_booking(
         needs_verification = True
 
     if needs_verification:
-        lock_key = clean_id
+        lock_key = (record.get("draft_id") or record.get("item_code") or clean_id).strip().upper()
         left = _verify_locked(tenant or "default", lock_key)
         if left > 0:
             return json.dumps(
@@ -1737,7 +1737,7 @@ def cancel_booking(
             needs_verification = True
 
         if needs_verification:
-            lock_key = (item_code or draft_id or clean_id or "unknown")
+            lock_key = (draft_id or item_code or clean_id or "unknown").strip().upper()
             left = _verify_locked(tenant or "default", lock_key)
             if left > 0:
                 return json.dumps(
@@ -1958,7 +1958,7 @@ def cancel_draft_complaint(
         needs_verification = True
 
     if needs_verification:
-        lock_key = clean_id
+        lock_key = (record.get("draft_ticket_id") or record.get("ticket_number") or clean_id).strip().upper()
         left = _verify_locked(tenant or "default", lock_key)
         if left > 0:
             return json.dumps(
@@ -2127,7 +2127,7 @@ def cancel_complaint(
             needs_verification = True
 
         if needs_verification:
-            lock_key = (ticket_number or draft_id or clean_id or "unknown")
+            lock_key = (draft_id or ticket_number or clean_id or "unknown").strip().upper()
             left = _verify_locked(tenant or "default", lock_key)
             if left > 0:
                 return json.dumps(

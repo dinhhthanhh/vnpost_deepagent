@@ -679,19 +679,17 @@ def test_signals_unaccented():
 
 
 def test_spoken_text_draft_codes():
-    """Voice: Đọc mã đơn hàng/nháp BK-DRAFT-20261023-EDD0A3A1 phiên âm từng ký tự (bê, ca, hai, không, hai, sáu...)."""
+    """Voice: Mã đơn hàng/nháp BK-DRAFT-20261023-EDD0A3A1 được thay thế bằng cụm từ nói tự nhiên."""
     from app.tts.service import spoken_text
 
     spoken1 = spoken_text("Mã nháp: BK-DRAFT-20261023-EDD0A3A1")
-    # Format mới: "bê, ca, hai, không, hai, sáu, một, không, hai, ba"
-    assert "bê, ca" in spoken1               # tiền tố BK đọc từng chữ cái
-    assert "hai, không, hai, sáu" in spoken1 # chữ số đọc bằng tên tiếng Việt
+    assert "mã nháp được hiển thị trên màn hình" in spoken1
     assert "bách khoa" not in spoken1.lower()
     assert "triệu" not in spoken1.lower()
+    assert "20261023" not in spoken1
 
     spoken2 = spoken_text("Phiếu khiếu nại KN-DRAFT-20261023-1A2B3C4D")
-    # KN -> ca, en (format mới: phiên âm từng chữ cái + tên số tiếng Việt)
-    assert "ca, en" in spoken2
-    assert "hai, không, hai, sáu" in spoken2
+    assert "mã nháp được hiển thị trên màn hình" in spoken2
+    assert "20261023" not in spoken2
 
 

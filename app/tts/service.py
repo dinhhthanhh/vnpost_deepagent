@@ -32,8 +32,6 @@ POSTAL_PHONETICS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bHITL\b"), "Xác nhận của con người"),
     (re.compile(r"\bTP\.?\s*HCM\b", re.IGNORECASE), "Thành phố Hồ Chí Minh"),
     (re.compile(r"\bTP\.?\s*HN\b", re.IGNORECASE), "Thành phố Hà Nội"),
-    (re.compile(r"\bBK\b"), "Bê Ka"),
-    (re.compile(r"\bKN\b"), "Kê Nờ"),
 ]
 
 
@@ -48,13 +46,26 @@ def spoken_text(text: str) -> str:
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"(?m)^\s*[#>*-]+\s*", "", text)
     # 4. Chuẩn hóa ngày tháng dd/mm/yyyy và khoảng số (ví dụ: 24-36 giờ -> 24 đến 36 giờ)
-    text = re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", r"ngày \1 tháng \2 năm \3", text)
+    text = re.sub(
+        r"(?:\bngày\s+)?\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
+        lambda m: f"ngày {int(m[1])} tháng {int(m[2])} năm {m[3]}",
+        text,
+        flags=re.IGNORECASE,
+    )
     text = re.sub(
         r"\b(\d+)\s*-\s*(\d+)\s*(giờ|ngày|tuần|tháng|năm|kg|g|gam|đồng)\b",
         r"\1 đến \2 \3",
         text,
         flags=re.IGNORECASE,
     )
+
+    # 4b. Chuẩn hóa địa chỉ bưu chính: số nhà/ngách/hẻm có dấu xuyệt (66/2/29 -> 66 trên 2 trên 29) và viết tắt đơn vị hành chính
+    text = re.sub(r"(?<=\d)/(?=\d)", " trên ", text)
+    text = re.sub(r"(?<![A-Za-z])[Pp]\.\s*(?=[A-ZĐÀ-Ỵ\d])", "Phường ", text)
+    text = re.sub(r"(?<![A-Za-z])[Qq]\.\s*(?=[A-ZĐÀ-Ỵ\d])", "Quận ", text)
+    text = re.sub(r"(?<![A-Za-z])TP\.\s*", "Thành phố ", text)
+    text = re.sub(r"(?<![A-Za-z])TX\.\s*", "Thị xã ", text)
+    text = re.sub(r"(?<![A-Za-z])TT\.\s*(?=[A-ZĐÀ-Ỵ])", "Thị trấn ", text)
 
     # 5. Phân biệt số thập phân (đơn vị đo lường) vs số tiền hàng nghìn (1.125 kg -> 1 phẩy 125 ki lô gam)
     text = re.sub(
@@ -81,13 +92,19 @@ def spoken_text(text: str) -> str:
     # Số thập phân bắt đầu bằng 0 (ví dụ: 0.125 hoặc 0.5)
     text = re.sub(r"\b0[.,](\d+)\b", r"0 phẩy \1", text)
 
-    # 6. Chuẩn hóa số điện thoại, hotline, mã nháp và mã vận đơn (đọc từng chữ số) trước khi xóa dấu chấm ngăn nghìn
+    # Thay thế mã đơn/phiếu nháp (BK-DRAFT-..., KN-DRAFT-...) bằng cụm từ nói tự nhiên
+    _DRAFT_RE = re.compile(
+        r"(?:Mã\s+(?:phiếu\s+|đơn\s+)?(?:nháp|khiếu nại)?(?:\s*\([^)]*\))?\s*:?\s*)?\b(?:BK|KN)-DRAFT-\d{8}-[A-Za-z0-9]+\b",
+        re.IGNORECASE,
+    )
+    text = _DRAFT_RE.sub("mã nháp được hiển thị trên màn hình", text)
+
+    # 6. Chuẩn hóa số điện thoại, hotline và mã vận đơn (đọc từng chữ số) trước khi xóa dấu chấm ngăn nghìn
     def _digits(m):
         return " ".join(m.group(0).replace(".", "").replace(" ", ""))
 
     text = re.sub(r"(?<!\d)0\d{2,3}[.\s]?\d{3}[.\s]?\d{3,4}(?!\d)", _digits, text)
 
-    # Chuẩn hóa mã đơn nháp/khiếu nại: BK-DRAFT-20261023-EDD0A3A1 -> bê, ka, hai, không, hai, sáu, một, không, hai, ba
     _DIGIT_NAMES = {"0": "không", "1": "một", "2": "hai", "3": "ba", "4": "bốn",
                     "5": "năm", "6": "sáu", "7": "bảy", "8": "tám", "9": "chín"}
     _LETTER_NAMES = {
@@ -104,21 +121,6 @@ def spoken_text(text: str) -> str:
         if c_up in _LETTER_NAMES:
             return _LETTER_NAMES[c_up]
         return c
-
-    def _clean_draft_code(m: re.Match) -> str:
-        pref = m.group(1).upper()
-        # Đọc từng chữ cái tiền tố rõ ràng (B-K, K-N)
-        pref_spoken = ", ".join(_spell_char(c) for c in pref)
-        # Đọc từng chữ số của ngày (8 số) bằng tên số tiếng Việt, cách nhau dấu phẩy
-        digits_spoken = ", ".join(_DIGIT_NAMES[d] for d in m.group(2))
-        return f"{pref_spoken}, {digits_spoken}"
-
-    text = re.sub(
-        r"\b(BK|KN)(?:-DRAFT)?-(\d{8})(?:-[A-Za-z0-9]+)?\b",
-        _clean_draft_code,
-        text,
-        flags=re.IGNORECASE,
-    )
 
     # Mã vận đơn UPU: EB123456789VN -> E B, 1, 2, 3, 4, 5, 6, 7, 8, 9, V N
     def _spell_tracking_code(m: re.Match) -> str:

@@ -119,7 +119,11 @@ class ChatRequest(BaseModel):
         if value is None:
             return None
         s = str(value).strip()
-        return s or None
+        if not s:
+            return None
+        if ".." in s or "/" in s or "\\" in s:
+            raise ValueError("session_id không hợp lệ (không chứa ký tự điều hướng thư mục)")
+        return s
 
     @field_validator("message")
     @classmethod

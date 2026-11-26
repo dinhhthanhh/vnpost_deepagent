@@ -203,6 +203,20 @@ def get_sync_pool(
     if not url:
         return None
 
+    if postgres_url and postgres_url.strip():
+        try:
+            return ConnectionPool(
+                conninfo=url,
+                min_size=min_size,
+                max_size=max_size,
+                timeout=3.0,
+                open=True,
+                kwargs={"autocommit": True, "row_factory": dict_row, "connect_timeout": 3},
+            )
+        except Exception as exc:
+            logger.debug("Không thể mở PostgreSQL Sync ConnectionPool cho url chỉ định: %s", exc)
+            return None
+
     if _SYNC_POOL is None:
         try:
             pool = ConnectionPool(

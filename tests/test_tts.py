@@ -174,3 +174,48 @@ def test_truncate_for_speech():
     cut = truncate_for_speech(long_text, max_chars=100)
     assert "Anh chị xem chi tiết trên màn hình nhé." in cut
     assert len(cut) < len(long_text)
+
+def test_spoken_text_rules_draft_phone_date_and_acronym():
+    # 1. Mã nháp: Thay thế bằng cụm từ nói tự nhiên, không đọc "Bách Khoa" hay 20 triệu
+    draft_text = "Chào anh/chị, Mipo đã kiểm tra đơn hàng nháp BK-DRAFT-20261023-EDD0A3A1 của anh/chị. Mã nháp: BK-DRAFT-20261023-EDD0A3A1"
+    spoken_draft = spoken_text(draft_text)
+    assert "mã nháp được hiển thị trên màn hình" in spoken_draft
+    assert "bách khoa" not in spoken_draft.lower()
+    assert "triệu" not in spoken_draft.lower()
+    assert "20261023" not in spoken_draft
+
+    # 2. Số điện thoại: Tách từng chữ số
+    phone_text = "Người gửi: Nguyễn Đình Thành, SĐT: 0913548228"
+    spoken_phone = spoken_text(phone_text)
+    assert "0 9 1 3 5 4 8 2 2 8" in spoken_phone
+
+    # 3. Ngày tháng: không bị lặp "ngày ngày"
+    date_with_prefix = "Vào ngày 23/10/2026 hàng sẽ đến."
+    spoken_prefix = spoken_text(date_with_prefix)
+    assert "ngày 23 tháng 10 năm 2026" in spoken_prefix
+    assert "ngày ngày" not in spoken_prefix
+
+    date_without_prefix = "Thời gian gửi 23/10/2026."
+    spoken_no_prefix = spoken_text(date_without_prefix)
+    assert "ngày 23 tháng 10 năm 2026" in spoken_no_prefix
+    assert "ngày ngày" not in spoken_no_prefix
+
+    # 4. BK trong câu thông thường: không bị đổi thành "Bê Ka"
+    normal_bk = "Sinh viên tốt nghiệp Đại học BK Hà Nội làm việc tại VNPost."
+    spoken_bk = spoken_text(normal_bk)
+    assert "Đại học BK" in spoken_bk
+    assert "Bê Ka" not in spoken_bk
+
+    # 5. Số nhà ngõ ngách có dấu xuyệt (66/2/29 -> 66 trên 2 trên 29)
+    address_slash = "Số 20 ngách 66/2/29 Ngõ 172 Nam Đuống, Việt Hưng, Long Biên, Hà Nội"
+    spoken_slash = spoken_text(address_slash)
+    assert "66 trên 2 trên 29" in spoken_slash
+    assert "/" not in spoken_slash
+
+    # 6. Viết tắt đơn vị hành chính: P. -> Phường, TP. -> Thành phố
+    admin_addr = "278 Lê Trọng Tấn - P. Hà Đông - TP. Hà Nội (hoặc P.Hà Đông)"
+    spoken_admin = spoken_text(admin_addr)
+    assert "Phường Hà Đông" in spoken_admin
+    assert "Thành phố Hà Nội" in spoken_admin
+    assert "Phố Hà Đông" not in spoken_admin
+

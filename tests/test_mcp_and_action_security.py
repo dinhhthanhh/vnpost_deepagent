@@ -194,3 +194,52 @@ def test_rest_api_cancel_enforces_phone_verification_across_sessions():
         )
         assert resp_ok_phone.status_code == 200
         assert resp_ok_phone.json()["status"] == "cancelled"
+
+def test_cancel_lockout_unified_across_draft_and_item_code():
+    """Kẻ tấn công thử xen kẽ mã vận đơn và mã nháp của cùng một đơn phải chia sẻ chung bộ đếm thất bại và bị khóa sau 5 lần."""
+    from app.agents.postal_actions import _VERIFY_FAILS, confirm_booking
+    _VERIFY_FAILS.clear()
+
+    # Tạo đơn nháp gắn với session gốc 'session-owner-123'
+    res_draft = json.loads(
+        create_draft_booking(
+            sender_name="Nguyễn Văn A",
+            sender_phone="0912345678",
+            sender_address="Hà Nội",
+            receiver_name="Trần Văn B",
+            receiver_phone="0987654321",
+            receiver_address="Đà Nẵng",
+            weight_grams=500,
+        )
+    )
+    draft_id = res_draft["draft_id"]
+    _DRAFT_BOOKINGS[draft_id]["session_id"] = "session-owner-123"
+
+    # Xác nhận đơn để sinh mã vận đơn UPU
+    res_confirm = json.loads(confirm_booking(draft_id=draft_id))
+    item_code = res_confirm["item_code"]
+    assert item_code and draft_id
+
+    # Kẻ tấn công gọi từ session khác ('attacker-session')
+    # Lần 1, 2, 3: Thử bằng draft_id với SĐT sai
+    for _ in range(3):
+        res = json.loads(cancel_booking(item_code_or_draft_id=draft_id, verification_phone="0001", session_id="attacker-session", tenant="default"))
+        assert res["status"] == "verification_failed"
+
+    # Lần 4: Thử bằng item_code với SĐT sai
+    res4 = json.loads(cancel_booking(item_code_or_draft_id=item_code, verification_phone="0002", session_id="attacker-session", tenant="default"))
+    assert res4["status"] == "verification_failed"
+
+    # Lần 5: Thử bằng draft_id với SĐT sai -> chạm ngưỡng 5 lần -> bị khóa
+    res5 = json.loads(cancel_booking(item_code_or_draft_id=draft_id, verification_phone="0003", session_id="attacker-session", tenant="default"))
+    assert res5["status"] == "verification_failed"
+
+    # Lần 6: Thử lại bằng item_code -> Phải bị khóa ngay (verification_locked)
+    res6 = json.loads(cancel_booking(item_code_or_draft_id=item_code, verification_phone="5678", session_id="attacker-session", tenant="default"))
+    assert res6["status"] == "verification_locked"
+    assert "sai quá nhiều lần" in res6["message"]
+
+    # Thử lại bằng draft_id cũng phải bị khóa
+    res7 = json.loads(cancel_booking(item_code_or_draft_id=draft_id, verification_phone="5678", session_id="attacker-session", tenant="default"))
+    assert res7["status"] == "verification_locked"
+

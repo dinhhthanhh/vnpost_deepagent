@@ -1,8 +1,8 @@
 # MIPO: BÁO CÁO KHẢO SÁT KIẾN TRÚC, PHÂN TÍCH AGENT HARNESS VÀ THIẾT KẾ KỸ THUẬT HỆ THỐNG TRỢ LÝ BƯU CHÍNH
 
-**Tài liệu:** Báo cáo Khảo sát Kỹ thuật Chuyên sâu (Codebase Architectural Survey & Agent Harness Analysis)  
-**Tác giả:** Senior Software Architect, AI Engineer & Technical Lead  
-**Vị trí dự án:** `vnpost_deepagent` · **Phiên bản:** 1.4.0 (100% PostgreSQL Enterprise Storage, HITL Pure Confirmation Gate, Voice Readback Multi-Turn Flow, SafeStreamBuffer Fast RAG Marker Isolation, Phonetic Spacing, Dynamic Session Schema & 245/245 Tests Passed)  
+**Tài liệu:** Báo cáo Khảo sát Kỹ thuật Chuyên sâu (Codebase Architectural Survey & Agent Harness Analysis)
+**Tác giả:** Senior Software Architect, AI Engineer & Technical Lead
+**Vị trí dự án:** `vnpost_deepagent` · **Phiên bản:** 1.4.0 (100% PostgreSQL Enterprise Storage, HITL Pure Confirmation Gate, Voice Readback Multi-Turn Flow, SafeStreamBuffer Fast RAG Marker Isolation, Phonetic Spacing, Dynamic Session Schema & 253/253 Tests Passed)
 **Phạm vi:** Khảo sát toàn diện mã nguồn, cấu hình, hạ tầng, cơ chế điều phối tác tử, đánh giá rủi ro và hiện thực hóa tích hợp PostgreSQL Checkpointer, Modular Subagents, FastMCP Server, A2A Protocol, Enterprise Skills, thẩm định an toàn chốt chặn HITL Gate và phòng chống lặp giọng nói hai chiều.
 
 ---
@@ -55,42 +55,44 @@
 Hệ thống **Mipo VNPost Deep Agent** được xây dựng theo mô hình Micro-Architecture phân tách rõ ràng giữa Backend điều phối AI và Frontend giao diện người dùng thời gian thực:
 
 ### Bảng công nghệ và Phiên bản lõi (Backend & Infrastructure)
+
 *Bằng chứng xác thực: [pyproject.toml](file:///c:/Users/admin/Downloads/vnpost_deepagent/pyproject.toml), [Dockerfile](file:///c:/Users/admin/Downloads/vnpost_deepagent/Dockerfile), [compose.yaml](file:///c:/Users/admin/Downloads/vnpost_deepagent/compose.yaml).*
 
-| Phân hệ / Thư viện | Phiên bản ghim (Pinned) | Mục đích sử dụng & Vị trí trong hệ thống | Bằng chứng mã nguồn |
-| :--- | :---: | :--- | :--- |
-| **Python Runtime** | `3.11.9` / `>=3.11,<3.13` | Môi trường thực thi backend; hỗ trợ cú pháp `asyncio.timeout`, typed annotations | `pyproject.toml:9`, `Dockerfile:8` |
-| **Deep Agents** | `deepagents==0.7.24` | Framework điều phối tác tử phân cấp của LangChain/LangGraph; cung cấp `create_deep_agent`, `StateBackend`, `FilesystemMiddleware` | `pyproject.toml:11`, `app/agents/orchestrator.py:10-12` |
-| **LangChain Core & OpenAI** | `langchain-openai==1.7.1` | Client kết nối LLM (Gemini 2.5 Flash qua OpenAI API compat), quản lý prompt và Runnable | `pyproject.toml:12`, `app/agents/orchestrator.py:18` |
-| **LangGraph & Checkpointer** | `langgraph-checkpoint-postgres>=2.0.0`, `langgraph-checkpoint-sqlite>=3.0.0` | Đồ thị trạng thái `StateGraph`, Checkpointer bền vững PostgreSQL (`AsyncPostgresSaver`) với Advisory Locks (hỗ trợ SQLite fallback cho unit test) | `pyproject.toml:27`, `app/core/postgres.py:50-80` |
-| **PostgreSQL Enterprise Storage** | `psycopg[pool]>=3.2.0`, `asyncpg>=0.30.0` | CSDL lõi duy nhất trên Production: lưu phiên chat (sessions/replies), checkpointer, bản nháp HITL, và bộ nhớ đệm vector cache (BYTEA) | `pyproject.toml`, `app/core/postgres.py:12-140` |
-| **FastMCP & Model Context Protocol** | `mcp[cli]>=1.19.0` | Chuẩn giao thức công cụ mở Model Context Protocol (FastMCP Server & Client) | `app/mcp/server.py`, `app/mcp/tools.py` |
-| **A2A SDK & Google Protobuf** | `a2a-sdk>=0.1.0`, `protobuf>=5.29.0` | Giao thức Tác tử - tới - Tác tử (Agent-to-Agent Protocol), ủy quyền tác vụ phân tán | `app/core/a2a_client.py`, `agent_card.json` |
-| **OpenTelemetry** | `opentelemetry-api>=1.30.0` | Giám sát phân tán Distributed Tracing, chuẩn W3C Baggage propagation | `app/core/telemetry.py` |
-| **LlamaIndex Core** | `llama-index-core==0.14.25` | Khung xử lý RAG tài liệu doanh nghiệp, trích xuất bảng biểu, quản lý node chỉ mục | `pyproject.toml:13`, `app/rag/engine.py:17` |
-| **LlamaIndex Qdrant** | `llama-index-vector-stores-qdrant>=0.10.4` | Adapter kết nối cơ sở dữ liệu vector Qdrant cho phân hệ lưu trữ phân tán | `pyproject.toml:15`, `app/rag/engine.py:22` |
-| **Qdrant Client** | `qdrant-client>=1.19.1` | Client kết nối Qdrant Vector Engine (Docker service port 6333) | `pyproject.toml:16`, `compose.yaml` |
-| **FastAPI** | `fastapi==0.143.0` | Web framework bất đồng bộ, cung cấp REST API, SSE streaming, middleware và DI | `pyproject.toml:17`, `app/api/main.py:10` |
-| **Uvicorn** | `uvicorn==0.54.0` | ASGI Server chạy ứng dụng FastAPI | `pyproject.toml:18`, `Dockerfile:22` |
-| **HTTPX** | `httpx[socks]==0.28.1` | Client HTTP bất đồng bộ gọi API Gemini, ZeroTTS và vLLM upstream | `pyproject.toml:19`, `app/core/providers.py:7` |
-| **Pydantic Settings** | `pydantic-settings==2.15.0` | Đọc cấu hình môi trường từ `.env` với cơ chế kiểm tra kiểu dữ liệu nghiêm ngặt | `pyproject.toml:20`, `app/core/config.py:12` |
-| **Python Docx** | `python-docx==1.2.0` | Bóc tách tài liệu Microsoft Word `.docx`, trích xuất cấu trúc bảng cước phí bưu chính | `pyproject.toml:22`, `app/rag/engine.py:28` |
-| **Rank-BM25** | `rank-bm25==0.2.2` | Tìm kiếm từ khóa lexical cải tiến (`BM25Plus`) kết hợp tiếng Việt không dấu | `pyproject.toml:23`, `app/rag/engine.py:31` |
-| **PyPDF & PyMuPDF** | `pypdf>=6.20.0`, `pymupdf>=1.25.0` | Bóc tách nội dung văn bản PDF quy định bưu chính | `pyproject.toml:24-25`, `app/rag/engine.py:33-35` |
-| **AIOSQLite (Local Test Fallback)** | `aiosqlite>=0.20.0` | Fallback cục bộ khi chạy unit test offline không có PostgreSQL (Production sử dụng 100% PostgreSQL Connection Pool) | `pyproject.toml:26`, `app/rag/store.py:8` |
-| **PyTorch & Transformers** | `torch>=2.6.0`, `sentence-transformers>=5.0.0` | Nạp mô hình nhúng cục bộ `vietnamese-bi-encoder` và reranker `bge-reranker-v2-m3` | `pyproject.toml:39-43` |
-| **PyVi** | `pyvi>=0.1.1,<0.2` | Tách từ tiếng Việt chuyên dụng cho bộ nhúng và BM25 | `pyproject.toml:40`, `app/rag/vietnamese_embedding.py:12` |
+| Phân hệ / Thư viện                     |                            Phiên bản ghim (Pinned)                            | Mục đích sử dụng & Vị trí trong hệ thống                                                                                                               | Bằng chứng mã nguồn                                       |
+| :----------------------------------------- | :------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| **Python Runtime**                   |                          `3.11.9` / `>=3.11,<3.13`                          | Môi trường thực thi backend; hỗ trợ cú pháp `asyncio.timeout`, typed annotations                                                                      | `pyproject.toml:9`, `Dockerfile:8`                        |
+| **Deep Agents**                      |                              `deepagents==0.7.24`                              | Framework điều phối tác tử phân cấp của LangChain/LangGraph; cung cấp `create_deep_agent`, `StateBackend`, `FilesystemMiddleware`                | `pyproject.toml:11`, `app/agents/orchestrator.py:10-12`   |
+| **LangChain Core & OpenAI**          |                           `langchain-openai==1.7.1`                           | Client kết nối LLM (Gemini 2.5 Flash qua OpenAI API compat), quản lý prompt và Runnable                                                                    | `pyproject.toml:12`, `app/agents/orchestrator.py:18`      |
+| **LangGraph & Checkpointer**         | `langgraph-checkpoint-postgres>=2.0.0`, `langgraph-checkpoint-sqlite>=3.0.0` | Đồ thị trạng thái `StateGraph`, Checkpointer bền vững PostgreSQL (`AsyncPostgresSaver`) với Advisory Locks (hỗ trợ SQLite fallback cho unit test) | `pyproject.toml:27`, `app/core/postgres.py:50-80`         |
+| **PostgreSQL Enterprise Storage**    |                  `psycopg[pool]>=3.2.0`, `asyncpg>=0.30.0`                  | CSDL lõi duy nhất trên Production: lưu phiên chat (sessions/replies), checkpointer, bản nháp HITL, và bộ nhớ đệm vector cache (BYTEA)               | `pyproject.toml`, `app/core/postgres.py:12-140`           |
+| **FastMCP & Model Context Protocol** |                               `mcp[cli]>=1.19.0`                               | Chuẩn giao thức công cụ mở Model Context Protocol (FastMCP Server & Client)                                                                                | `app/mcp/server.py`, `app/mcp/tools.py`                   |
+| **A2A SDK & Google Protobuf**        |                     `a2a-sdk>=0.1.0`, `protobuf>=5.29.0`                     | Giao thức Tác tử - tới - Tác tử (Agent-to-Agent Protocol), ủy quyền tác vụ phân tán                                                                 | `app/core/a2a_client.py`, `agent_card.json`               |
+| **OpenTelemetry**                    |                          `opentelemetry-api>=1.30.0`                          | Giám sát phân tán Distributed Tracing, chuẩn W3C Baggage propagation                                                                                       | `app/core/telemetry.py`                                     |
+| **LlamaIndex Core**                  |                          `llama-index-core==0.14.25`                          | Khung xử lý RAG tài liệu doanh nghiệp, trích xuất bảng biểu, quản lý node chỉ mục                                                                  | `pyproject.toml:13`, `app/rag/engine.py:17`               |
+| **LlamaIndex Qdrant**                |                   `llama-index-vector-stores-qdrant>=0.10.4`                   | Adapter kết nối cơ sở dữ liệu vector Qdrant cho phân hệ lưu trữ phân tán                                                                            | `pyproject.toml:15`, `app/rag/engine.py:22`               |
+| **Qdrant Client**                    |                            `qdrant-client>=1.19.1`                            | Client kết nối Qdrant Vector Engine (Docker service port 6333)                                                                                                | `pyproject.toml:16`, `compose.yaml`                       |
+| **FastAPI**                          |                               `fastapi==0.143.0`                               | Web framework bất đồng bộ, cung cấp REST API, SSE streaming, middleware và DI                                                                             | `pyproject.toml:17`, `app/api/main.py:10`                 |
+| **Uvicorn**                          |                               `uvicorn==0.54.0`                               | ASGI Server chạy ứng dụng FastAPI                                                                                                                            | `pyproject.toml:18`, `Dockerfile:22`                      |
+| **HTTPX**                            |                             `httpx[socks]==0.28.1`                             | Client HTTP bất đồng bộ gọi API Gemini, ZeroTTS và vLLM upstream                                                                                          | `pyproject.toml:19`, `app/core/providers.py:7`            |
+| **Pydantic Settings**                |                          `pydantic-settings==2.15.0`                          | Đọc cấu hình môi trường từ `.env` với cơ chế kiểm tra kiểu dữ liệu nghiêm ngặt                                                               | `pyproject.toml:20`, `app/core/config.py:12`              |
+| **Python Docx**                      |                              `python-docx==1.2.0`                              | Bóc tách tài liệu Microsoft Word `.docx`, trích xuất cấu trúc bảng cước phí bưu chính                                                           | `pyproject.toml:22`, `app/rag/engine.py:28`               |
+| **Rank-BM25**                        |                               `rank-bm25==0.2.2`                               | Tìm kiếm từ khóa lexical cải tiến (`BM25Plus`) kết hợp tiếng Việt không dấu                                                                       | `pyproject.toml:23`, `app/rag/engine.py:31`               |
+| **PyPDF & PyMuPDF**                  |                      `pypdf>=6.20.0`, `pymupdf>=1.25.0`                      | Bóc tách nội dung văn bản PDF quy định bưu chính                                                                                                       | `pyproject.toml:24-25`, `app/rag/engine.py:33-35`         |
+| **AIOSQLite (Local Test Fallback)**  |                              `aiosqlite>=0.20.0`                              | Fallback cục bộ khi chạy unit test offline không có PostgreSQL (Production sử dụng 100% PostgreSQL Connection Pool)                                      | `pyproject.toml:26`, `app/rag/store.py:8`                 |
+| **PyTorch & Transformers**           |                `torch>=2.6.0`, `sentence-transformers>=5.0.0`                | Nạp mô hình nhúng cục bộ `vietnamese-bi-encoder` và reranker `bge-reranker-v2-m3`                                                                    | `pyproject.toml:39-43`                                      |
+| **PyVi**                             |                               `pyvi>=0.1.1,<0.2`                               | Tách từ tiếng Việt chuyên dụng cho bộ nhúng và BM25                                                                                                    | `pyproject.toml:40`, `app/rag/vietnamese_embedding.py:12` |
 
 ### Bảng công nghệ và Phiên bản lõi (Frontend UI)
+
 *Bằng chứng xác thực: [frontend/package.json](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/package.json).*
 
-| Thư viện UI | Phiên bản | Vai trò & Mục đích sử dụng | Bằng chứng |
-| :--- | :---: | :--- | :--- |
-| **React & React DOM** | `18.3.1` | Thư viện xây dựng giao diện Single-Page Application (SPA) | `frontend/package.json:15-16` |
-| **Vite** | `6.1.1` | Build tool và dev server siêu tốc | `frontend/package.json:20` |
-| **FontAwesome SVG** | `@fortawesome/react-fontawesome` & `@fortawesome/free-solid-svg-icons` | Hệ thống vector icon chuẩn công nghiệp cho thẻ HITL, router pills, voice, GPS và status alerts | `frontend/package.json:12`, `frontend/src/App.jsx:35-51` |
-| **Lucide React** | `0.475.0` | Bộ vector icon hiện đại cho sidebar navigation và controls | `frontend/package.json:13`, `frontend/src/App.jsx:2-34` |
-| **Marked & DOMPurify** | `marked@18.1.1`, `dompurify@3.4.17` | Render Markdown an toàn, chống lỗ hổng XSS khi hiển thị trích dẫn bưu chính | `frontend/package.json:12,14`, `frontend/src/App.jsx:37-38` |
+| Thư viện UI                |                                Phiên bản                                | Vai trò & Mục đích sử dụng                                                                      | Bằng chứng                                                    |
+| :--------------------------- | :------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| **React & React DOM**  |                                 `18.3.1`                                 | Thư viện xây dựng giao diện Single-Page Application (SPA)                                        | `frontend/package.json:15-16`                                 |
+| **Vite**               |                                 `6.1.1`                                 | Build tool và dev server siêu tốc                                                                  | `frontend/package.json:20`                                    |
+| **FontAwesome SVG**    | `@fortawesome/react-fontawesome` & `@fortawesome/free-solid-svg-icons` | Hệ thống vector icon chuẩn công nghiệp cho thẻ HITL, router pills, voice, GPS và status alerts | `frontend/package.json:12`, `frontend/src/App.jsx:35-51`    |
+| **Lucide React**       |                                `0.475.0`                                | Bộ vector icon hiện đại cho sidebar navigation và controls                                       | `frontend/package.json:13`, `frontend/src/App.jsx:2-34`     |
+| **Marked & DOMPurify** |                  `marked@18.1.1`, `dompurify@3.4.17`                  | Render Markdown an toàn, chống lỗ hổng XSS khi hiển thị trích dẫn bưu chính                 | `frontend/package.json:12,14`, `frontend/src/App.jsx:37-38` |
 
 ---
 
@@ -211,7 +213,7 @@ vnpost_deepagent/
 │       ├── kustomization.yaml            # Khai báo Kustomize base
 │       ├── secret.example.yaml           # Khuôn mẫu Secret lưu trữ API keys và Database credentials
 │       └── service.yaml                  # K8s Service ClusterIP kết nối port 8000
-├── tests/                                # Bộ kiểm thử tự động toàn diện (28 files, 245/245 Tests Passed)
+├── tests/                                # Bộ kiểm thử tự động toàn diện (28 files, 253/253 Tests Passed)
 │   ├── conftest.py                       # Fixtures dùng chung cho kiểm thử
 │   ├── test_a2a_contract.py              # 4 tests: Hợp đồng giao thức Agent-to-Agent SDK & Thẻ định danh
 │   ├── test_action_agents.py             # 21 tests: HITL Booking, Cancellation, Complaint, Phone Matching
@@ -270,6 +272,7 @@ vnpost_deepagent/
 ```
 
 ### Các Điểm vào Chính (Entry Points)
+
 1. **API Web Service:** `app.api.main:app` khởi chạy qua lệnh `uvicorn app.api.main:app --host 0.0.0.0 --port 8000`.
 2. **FastMCP Server CLI:** Chạy máy chủ công cụ qua `python -m app.mcp` (hỗ trợ cờ transport `stdio` hoặc `sse`).
 3. **Lifespan Hook:** `lifespan(app)` trong [app/api/main.py:26-36](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/main.py#L26-L36) tự động kích hoạt hàm khởi động ấm `ChatService.warmup()` nạp trước BM25 và embedding vào RAM, triệt tiêu độ trễ Cold-Start.
@@ -281,6 +284,7 @@ vnpost_deepagent/
 ## 1.3 Mô hình Kiến trúc Tổng thể và Mối quan hệ giữa các Phân hệ
 
 Hệ thống được thiết kế theo nguyên lý **Phân tầng Trách nhiệm Nghiêm ngặt (Separation of Concerns)** với 5 lớp:
+
 1. **Lớp Giao diện & Ngoại vi (Presentation & Ingress):** Tiếp nhận yêu cầu từ Web SPA, xử lý âm thanh ghi âm STT, xác thực Header `X-API-Key`, phân tách Tenant và chuyển tiếp sự kiện SSE.
 2. **Lớp Điều phối Dịch vụ (Service Orchestration):** [app/service.py:59](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L59) `ChatService` đóng vai trò nhạc trưởng: quản lý khóa phiên `session_lock`, quản lý luồng đồng thời `active_semaphore`, lưu trữ lịch sử phiên PostgreSQL `Store` (bảng `sessions` & `replies`, kèm local SQLite fallback khi chạy unit test).
 3. **Lớp Định tuyến Thích ứng (Zero-LLM Routing):** [app/router/classifier.py:64](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/router/classifier.py#L64) phân loại câu hỏi trong < 5ms thành 3 đường thực thi vật lý: Local Fastpath (Tầng 0), Fast RAG Pipeline (Tầng 1), Deep Agent Pipeline (Tầng 2 & 3).
@@ -296,6 +300,7 @@ Hệ thống được thiết kế theo nguyên lý **Phân tầng Trách nhiệ
 *Bằng chứng xác thực: [app/agents/orchestrator.py:440-454](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py#L440-L454), [app/agents/supervisor/](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/supervisor/).*
 
 Hệ thống sử dụng framework `deepagents` (bản `0.7.24`), kế thừa trực tiếp từ kiến trúc đồ thị của `langgraph` và `langchain`.
+
 - **Hàm khởi tạo đồ thị:** `create_deep_agent(...)` khởi tạo tác tử giám sát `vnpost-supervisor`.
 - **System Prompt Giám sát Module hóa:** Thay vì nhồi nhét vào mã nguồn, lời nhắc của Supervisor được tách thành tệp độc lập [app/agents/supervisor/prompt.md](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/supervisor/prompt.md) kèm cấu hình điều phối tại `config.py`. Supervisor đóng vai trò là kiến trúc sư trưởng, **không tự ý đoán mò thông tin nghiệp vụ**, chỉ được sử dụng dữ liệu từ các Sub-agent trả về hoặc bảng bằng chứng được nạp sẵn.
 - **Ranh giới an toàn nguồn:** Supervisor buộc phải trích dẫn theo đúng định danh `[S#]` có thật trong tài liệu. Hàm `validate_answer` ([app/agents/orchestrator.py:670-745](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py#L670-L745)) quét kiểm duyệt toàn bộ câu trả lời cuối cùng, loại bỏ triệt để mã trích nguồn giả mạo hoặc không có từ khóa hỗ trợ trong trích đoạn.
@@ -309,19 +314,20 @@ Hệ thống sử dụng framework `deepagents` (bản `0.7.24`), kế thừa tr
 *Bằng chứng xác thực: [app/agents/subagents/](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/subagents/), [app/agents/eval_runner.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/eval_runner.py).*
 
 Toàn bộ 7 Sub-agents đã được nâng cấp lên **Kiến trúc Module hóa (Modular Subagents)**. Mỗi tác tử con sở hữu một thư mục riêng biệt gồm:
+
 1. `config.py`: Định nghĩa `ROLE`, `NAME`, `DESCRIPTION`, `TEMPERATURE`, `MAX_TOKENS`, `MODE`, và `SKILLS` liên kết.
 2. `prompt.md`: System Prompt chuyên biệt được hiệu chỉnh kỹ lưỡng, hỗ trợ tải động (progressive disclosure).
 3. `eval/dataset.json` & `eval/eval_agent.py`: Bộ kiểm thử benchmark độc lập đo lường độ chính xác phân nhiệm tác vụ.
 
-| Sub-agent Name | Chế độ (Mode) | Vai trò Nghiệp vụ & Vị trí Module | Tập Công cụ được cấp (Tool Registry) | Xử lý Kết quả & Lỗi |
-| :--- | :---: | :--- | :--- | :--- |
-| **`rag-agent`** | `isolated` | Tra cứu văn bản quy định, bảng cước phí từ LlamaIndex (`app/agents/subagents/rag/`) | • `search_documents`<br>• `read_file` | Trả về danh sách trích đoạn kèm mã `[S#]`; lỗi bọc thành `task_failed: True` |
-| **`analyst-agent`** | `isolated` | Phân tích đối chiếu, tính toán số học AST, tính lịch UTC+7 (`app/agents/subagents/analyst/`) | • `calculate`<br>• `calculate_date`<br>• `read_file` | Báo lỗi cú pháp toán học an toàn, không làm crash đồ thị |
-| **`tracking-agent`** | `isolated` | Tra cứu định vị hành trình bưu phẩm VNPost theo mã UPU S10 (`app/agents/subagents/tracking/`) | • `track_item` | Trả trạng thái trạm xử lý, ngày giờ phát |
-| **`post-office-agent`** | `isolated` | Tra cứu danh bạ bưu điện, mã Vpostcode, tìm bưu cục GPS (`app/agents/subagents/post_office/`) | • `lookup_post_office`<br>• `find_nearest_post_office` | Tính cự ly Haversine, sinh liên kết Google Maps |
-| **`booking-agent`** | `isolated` | Tạo đơn, tính cước chia 6000, duyệt HITL, hủy đơn (`app/agents/subagents/booking/`) | • `create_draft_booking`<br>• `update_draft_booking`<br>• `confirm_booking`<br>• `cancel_draft_booking`<br>• `cancel_booking`<br>• `list_my_orders` | Quản lý vòng đời đơn hàng nháp, dừng lượt yêu cầu xác nhận |
-| **`complaint-agent`** | `isolated` | Tiếp nhận khiếu nại, đối chiếu thời hiệu 6/12 tháng (`app/agents/subagents/complaint/`) | • `create_draft_complaint`<br>• `update_draft_complaint`<br>• `confirm_complaint`<br>• `cancel_draft_complaint`<br>• `cancel_complaint`<br>• `list_my_orders` | Quản lý phiếu khiếu nại, cấp mã Ticket CRM CSKH |
-| **`writer-agent`** | `fork` | Soạn thảo công văn, thư phúc đáp (`app/agents/subagents/writer/`) | • `read_file` (Kế thừa toàn bộ lịch sử trò chuyện của Supervisor) | Soạn thảo giữ nguyên số liệu và mã `[S#]` |
+| Sub-agent Name                  | Chế độ (Mode) | Vai trò Nghiệp vụ & Vị trí Module                                                                    | Tập Công cụ được cấp (Tool Registry)                                                                                                                 | Xử lý Kết quả & Lỗi                                                                    |
+| :------------------------------ | :--------------: | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **`rag-agent`**         |   `isolated`   | Tra cứu văn bản quy định, bảng cước phí từ LlamaIndex (`app/agents/subagents/rag/`)           | • `search_documents`• `read_file`                                                                                                                     | Trả về danh sách trích đoạn kèm mã `[S#]`; lỗi bọc thành `task_failed: True` |
+| **`analyst-agent`**     |   `isolated`   | Phân tích đối chiếu, tính toán số học AST, tính lịch UTC+7 (`app/agents/subagents/analyst/`) | • `calculate`• `calculate_date`• `read_file`                                                                                                       | Báo lỗi cú pháp toán học an toàn, không làm crash đồ thị                        |
+| **`tracking-agent`**    |   `isolated`   | Tra cứu định vị hành trình bưu phẩm VNPost theo mã UPU S10 (`app/agents/subagents/tracking/`)  | • `track_item`                                                                                                                                           | Trả trạng thái trạm xử lý, ngày giờ phát                                           |
+| **`post-office-agent`** |   `isolated`   | Tra cứu danh bạ bưu điện, mã Vpostcode, tìm bưu cục GPS (`app/agents/subagents/post_office/`)  | • `lookup_post_office`• `find_nearest_post_office`                                                                                                    | Tính cự ly Haversine, sinh liên kết Google Maps                                         |
+| **`booking-agent`**     |   `isolated`   | Tạo đơn, tính cước chia 6000, duyệt HITL, hủy đơn (`app/agents/subagents/booking/`)           | • `create_draft_booking`• `update_draft_booking`• `confirm_booking`• `cancel_draft_booking`• `cancel_booking`• `list_my_orders`           | Quản lý vòng đời đơn hàng nháp, dừng lượt yêu cầu xác nhận                  |
+| **`complaint-agent`**   |   `isolated`   | Tiếp nhận khiếu nại, đối chiếu thời hiệu 6/12 tháng (`app/agents/subagents/complaint/`)       | • `create_draft_complaint`• `update_draft_complaint`• `confirm_complaint`• `cancel_draft_complaint`• `cancel_complaint`• `list_my_orders` | Quản lý phiếu khiếu nại, cấp mã Ticket CRM CSKH                                      |
+| **`writer-agent`**      |     `fork`     | Soạn thảo công văn, thư phúc đáp (`app/agents/subagents/writer/`)                               | • `read_file` (Kế thừa toàn bộ lịch sử trò chuyện của Supervisor)                                                                               | Soạn thảo giữ nguyên số liệu và mã `[S#]`                                         |
 
 *Runner Đánh giá Benchmark Tự động:* [app/agents/eval_runner.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/eval_runner.py) cho phép chạy lệnh đánh giá tự động toàn bộ 7 tác tử con hoặc từng tác tử riêng biệt (`python -m app.agents.eval_runner --agent rag-agent`), đo đạc tỷ lệ Pass Rate và độ trễ phản hồi.
 
@@ -330,6 +336,7 @@ Toàn bộ 7 Sub-agents đã được nâng cấp lên **Kiến trúc Module hó
 ## 2.3 Cơ chế Bộ nhớ, Trạng thái (StateBackend), PostgreSQL Checkpointer & Unified Database Engine
 
 Agent Harness triển khai cơ chế quản lý trạng thái đa tầng doanh nghiệp:
+
 1. **Hệ thống File Ảo Doanh nghiệp (`StateBackend`):**
    - Được cung cấp bởi `deepagents.backends.StateBackend` và `FilesystemMiddleware`.
    - Nạp tự động toàn bộ tài liệu quy định trong `data/skills/` và `skills/` vào đường dẫn ảo `/skills/` ([app/agents/orchestrator.py:41-54](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py#L41-L54)).
@@ -394,6 +401,7 @@ Agent Harness triển khai cơ chế quản lý trạng thái đa tầng doanh n
 ```
 
 ### Các chốt chặn kỹ thuật và bảo mật chuyên sâu:
+
 1. **Chốt chặn Cấp lượt (Turn-level HITL Guard):** Khi `create_draft_booking` hoặc `create_draft_complaint` được gọi, mã nháp được tự động ghi vào `run.created_draft_ids`. Nếu trong cùng lượt chạy đó, mô hình LLM tự ý gọi `confirm_booking` hoặc `confirm_complaint`, hàm chặn đứng lập tức và trả về cảnh báo `hitl_required`.
 2. **Chốt chặn Xác nhận Thuần túy & Chống Rò rỉ Dữ liệu (Pure Confirmation HITL Gate):**
    - *Lỗ hổng tiềm ẩn:* Nếu chỉ kiểm tra sự tồn tại của từ xác nhận đơn thuần ("dạ", "đúng rồi"), khi người dùng cung cấp thông tin bổ sung như số điện thoại (*"dạ 0912345678 nhé"*) hoặc mã vận đơn (*"đúng rồi mã là EB123456789VN"*), LLM có thể gọi nhầm lệnh xác nhận phát hành đơn nháp chưa hoàn chỉnh.
@@ -406,14 +414,22 @@ Agent Harness triển khai cơ chế quản lý trạng thái đa tầng doanh n
    - Khi một phiên trò chuyện đã sinh ra bản nháp mới hơn (ví dụ khách hàng chỉnh sửa thông tin đơn hàng), nếu người dùng vô tình bấm nút xác nhận trên thẻ HTML của bản nháp cũ, hệ thống đối soát `draft_id` với bản nháp mới nhất trong phiên và lập tức từ chối với mã lỗi `not_latest_draft`.
 4. **Đồng bộ Lượt Xác nhận REST vào Bộ nhớ Phiên (REST Confirm Persistence):**
    - Khi người dùng bấm nút duyệt trên giao diện gọi trực tiếp `POST /api/actions/confirm`, hệ thống không chỉ cập nhật CSDL PostgreSQL mà còn tự động append lượt hội thoại hoàn chỉnh (User: "Xác nhận đặt đơn", Assistant: "Đã xác nhận thành công đơn hàng...") vào `PostgresChatStore`. Nhờ đó, ở lượt trò chuyện kế tiếp, Supervisor nắm bắt đầy đủ ngữ cảnh và không hỏi lại đơn hàng đã hoàn tất.
-5. **Cơ chế Đối Chiếu Số Điện Thoại Bảo Mật Đa Phiên (Phone Identity Matching):**
-   - Khi khách hàng truy cập hoặc yêu cầu hủy một đơn hàng từ phiên chat (session) khác hoặc thiết bị khác, hệ thống kích hoạt chốt chặn danh tính: yêu cầu người dùng nhập 4 số cuối số điện thoại người gửi đã đăng ký trong đơn nháp.
-   - Ngăn chặn triệt để rủi ro người lạ đánh cắp hoặc đoán bừa mã đơn để hủy đơn hàng của người khác.
-6. **Bộ Lọc Ngữ cảnh Thẻ Vận đơn & Danh Sách Đen Mã Minh Họa (Action Card Filtering):**
+5. **Cơ chế Đối Chiếu Số Điện Thoại Bảo Mật Đa Phiên & Khóa Chống Dò Quét (Phone Matching & Unified Lockout):**
+   - Khi khách hàng truy cập hoặc yêu cầu hủy một đơn hàng từ phiên chat (session) khác hoặc qua REST API không gắn session gốc, hệ thống kích hoạt chốt chặn danh tính: yêu cầu người dùng nhập 4 số cuối số điện thoại người gửi đã đăng ký trong đơn.
+   - **Chống Brute-Force (Lockout):** Tự động khóa tạm thời 15 phút (`verification_locked`) sau 5 lần nhập sai SĐT xác minh liên tiếp.
+   - **Khóa Thử Hợp Nhất (Unified Lock Key):** Hệ thống chuẩn hóa khóa đếm thất bại về dạng `(draft_id or item_code or clean_id).strip().upper()`. Nhờ đó, nếu kẻ tấn công cố tình thử xen kẽ giữa mã nháp `BK-DRAFT-...` và mã vận đơn UPU `EB...VN` của cùng một đơn hàng, toàn bộ các lần thử sai đều được gom chung vào một bộ đếm duy nhất và bị khóa sau 5 lần.
+   - **Nguyên tắc Từ chối An toàn (Fail-Closed):** Nếu đơn hàng trong cơ sở dữ liệu không có thông tin SĐT người gửi để xác minh, hệ thống kiên quyết từ chối hủy ngoài phiên và hướng dẫn khách hàng ra trực tiếp bưu cục hoặc gọi tổng đài.
+6. **Bộ Lọc Ngữ cảnh Thẻ Vận đơn, Đồng Hồ Đếm Ngược TTL & Danh Sách Đen Mã Minh Họa:**
    - Trên giao diện Frontend (`PostalActionCard`), bổ sung `isDummyTrackingCode`: đưa các chuỗi số ví dụ mẫu như `EB123456789VN`, `CP123456789VN` vào Blacklist tuyệt đối không bao giờ được sinh thẻ hành động.
    - Bổ sung bộ lọc ngữ cảnh: Nếu câu trả lời mang tính chất hướng dẫn nghiệp vụ, tra cứu định dạng UPU S10, quy trình tra cứu hoặc câu hỏi dạng "mã vận đơn là gì?", thẻ hành động sẽ bị ẩn hoàn toàn, tránh việc người dùng hiểu nhầm rằng hệ thống tự ý ghi/tạo đơn.
+   - **Đồng hồ Đếm ngược TTL 30 phút:** Thẻ hành động tích hợp bộ đếm thời gian thực (Countdown Timer) trực quan cho thời hạn 30 phút của bản nháp. Khi hết thời gian, nút Duyệt tự động vô hiệu hóa để bảo vệ an toàn giao dịch.
 7. **Chuẩn Hóa Tính Toán Ngày Tháng UTC+7 Tương Đối:**
    - Trong [app/agents/calculator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/calculator.py), các câu hỏi tính ngày tương đối (như *"ngày 21 tháng sau là thứ mấy"*, *"ngày 30 tháng sau là thứ mấy"*) được tối ưu hóa: trả về trực tiếp ngày dương lịch cụ thể và thứ trong tuần chính xác, loại bỏ phần giải thích khoảng thời gian dư thừa.
+8. **Chuẩn Hóa Ngữ Âm Địa Chỉ & Văn Phong Nói Tự Nhiên cho Giọng Nói (Spoken Text Normalization):**
+   - **Mã nháp tự nhiên:** Thay thế các mã nháp dạng `BK-DRAFT-YYYYMMDD-entropy` và `KN-DRAFT-...` bằng cụm từ nói tự nhiên *"mã nháp được hiển thị trên màn hình"*. Điều này loại bỏ hoàn toàn tình trạng neural TTS đọc chuỗi số dài `20261023` thành "20 triệu..." hoặc mã `BK` thành "Bách Khoa".
+   - **Bảo toàn từ viết tắt thông thường:** Xóa bỏ quy tắc thay thế toàn cục `BK` -> `Bê Ka` khỏi `POSTAL_PHONETICS`, bảo toàn nguyên vẹn các cụm từ phổ thông như *"Đại học BK"*.
+   - **Chống lặp từ ngày tháng:** Sử dụng regex tiền tố tùy chọn `(?:ngày\s+)?`, triệt tiêu dứt điểm lỗi đọc lặp *"ngày ngày 23 tháng 10 năm 2026"*.
+   - **Địa chỉ bưu chính:** Chuẩn hóa dấu xuyệt (`/`) trong số nhà, ngách, ngõ, hẻm (`66/2/29`) thành *"66 trên 2 trên 29"*. Tự động mở rộng các đơn vị hành chính viết tắt thường gặp: `P.` / `p.` -> *"Phường"*, `Q.` -> *"Quận"*, `TP.` -> *"Thành phố"*, `TX.` -> *"Thị xã"*, `TT.` -> *"Thị trấn"*.
 
 ---
 
@@ -433,30 +449,30 @@ Agent Harness triển khai cơ chế quản lý trạng thái đa tầng doanh n
 
 *Bảng phân định mức độ hoàn thiện của từng tính năng dựa trên bằng chứng kiểm toán mã nguồn thực tế:*
 
-| Nhóm Tính năng | Trạng thái Triển khai | Bằng chứng Mã nguồn (File & Symbol) | Đánh giá & Rủi ro Hiện tại |
-| :--- | :---: | :--- | :--- |
-| **Supervisor-Worker Graph** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/orchestrator.py:create_deep_agent`, `AgentHarness.graph` | Hoạt động ổn định với 7 Sub-agent; nạp file ảo `/skills/` thành công. |
-| **Sub-agent Delegation** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/orchestrator.py:_tracked_agent`, `SubagentProxy` | Phân bổ task đúng chuyên môn; cô lập lỗi từng nhánh. |
-| **Kiến trúc Modular Subagents** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/subagents/`, `get_subagents_registry()` | Tách rời 7 thư mục tác tử con với `config.py`, `prompt.md` và `eval/`. |
-| **Bộ Đánh giá Benchmark Tác tử** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/eval_runner.py`, `dataset.json` | Đánh giá tự động năng lực từng Subagent độc lập. |
-| **Song song hóa Tác tử** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/orchestrator.py:parallel_tasks`, `asyncio.gather` | Thực thi tối đa 3 tác tử đồng thời; đo đạc đạt P50 = 13.9s cho câu hỏi đa nhiệm. |
-| **Checkpointer Bền vững** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/core/postgres.py` (PostgreSQL Connection Pool) & `app/core/checkpointer.py` (SQLite Fallback) | 100% PostgreSQL Checkpointer trên Production với Advisory Locks; SQLite chỉ dùng offline test. |
-| **Lưu trữ Bền vững Nháp** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/core/postgres.py:persist_draft_booking_to_postgres` | Đã tích hợp PostgreSQL transactional store với TTL 30 phút và graceful fallback. |
-| **FastMCP Tool Server & Client** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/mcp/server.py`, `app/mcp/tools.py`, `app/mcp/clients.py` | Chuẩn hóa toàn bộ công cụ bưu chính theo chuẩn FastMCP, hỗ trợ Stdio & SSE. |
-| **Giao thức A2A Protocol** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `agent_card.json`, `app/core/a2a_client.py`, `/api/v1/a2a/*` | Tích hợp Google Protobuf A2A SDK; xuất bản thẻ định danh năng lực tác tử. |
-| **Enterprise Skills System** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `skills/`, `deepagents.backends.StateBackend` | 5 bộ kỹ năng doanh nghiệp UPU/VNPost nạp động vào StateBackend file ảo. |
-| **Plugin Packaging Module** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/plugins/vnpost_logistics/`, `vnpost_customer_care/` | Đóng gói chức năng theo plugin chuẩn mở rộng doanh nghiệp. |
-| **HITL Two-Phase Commit** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/postal_actions.py:create_draft_booking`, `confirm_booking` | Chốt chặn 2 tầng (Turn-level guard + User Intent guard) hoạt động 100%. |
-| **Bảo mật Phone Identity Matching** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/postal_actions.py:cancel_booking` | Chặn đứng hành vi đoán bừa mã đơn bằng cách đối chiếu 4 số cuối SĐT người gửi. |
-| **Lọc Ngữ cảnh Thẻ Vận đơn** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `frontend/src/App.jsx:PostalActionCard` | Blacklist mã giả lập `EB123456789VN` và lọc ngữ cảnh hướng dẫn/ví dụ. |
-| **Quản lý Hủy Đơn Hàng** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/postal_actions.py:cancel_draft_booking`, `cancel_booking` | Hỗ trợ hủy đơn nháp và hủy đơn đã xác nhận trước khi bưu tá đến lấy hàng. |
-| **Quản lý Khiếu nại HITL** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `app/agents/postal_actions.py:create_draft_complaint`, `cancel_complaint` | Đối chiếu chuẩn thời hiệu 6/12 tháng; cam kết SLA 20/30 ngày làm việc. |
-| **Đóng gói K8s Enterprise** | **ĐÃ TRIỂN KHAI** *(Implemented)* | `k8s/base/deployment.yaml`, `hpa.yaml`, `ingress.yaml` | Cấu hình Kubernetes sẵn sàng cho cụm sản xuất chịu tải cao. |
-| **LangGraph Interrupt API** | **TRIỂN KHAI MỘT PHẦN** *(Partial)* | `app/agents/postal_actions.py:execute_action_with_interrupt` | Đã có nguyên mẫu dùng `langgraph.types.interrupt`, nhưng chưa nối vào API SSE do Web chạy chu kỳ đa lượt qua HTTP. |
-| **Kết nối CSDL Thật VNPost** | **MỚI CÓ THIẾT KẾ** *(Designed)* | `app/domain/postal_services.py:track_postal_item` | Đang dùng Mock Data phục vụ Pilot; cần mở kênh VPN kết nối API thật của BCCP và Vpostcode. |
-| **Cơ chế Phân cụm Centroid** | **MỚI CÓ THIẾT KẾ** *(Designed)* | `app/rag/centroids.py`, `app/router/classifier.py:126` | Code tính khoảng cách centroid đã có sẵn nhưng chưa được truyền vector `query_vec` từ bên ngoài vào. |
-| **Distributed Vector Store** | **ĐÃ CONTAINER HÓA** *(Containerized & Scripted)* | `compose.yaml:vnpost_qdrant`, `scripts/sync_to_qdrant.py`, `app/rag/engine.py` | Cụm Qdrant v1.12 đã tích hợp Docker Compose (port 6333), sẵn sàng đồng bộ và mở rộng 100.000 tài liệu. |
-| **Hệ thống SSO & RBAC** | **CHƯA TỒN TẠI** *(Not Implemented)* | `app/api/main.py:tenant` (hiện xác thực bằng `X-API-Key`) | Chưa tích hợp Active Directory / OAuth2 / Keycloak phân quyền theo phòng ban. |
+| Nhóm Tính năng                                             |                   Trạng thái Triển khai                   | Bằng chứng Mã nguồn (File & Symbol)                                                                | Đánh giá & Rủi ro Hiện tại                                                                                                                                                  |
+| :------------------------------------------------------------ | :----------------------------------------------------------: | :----------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Supervisor-Worker Graph**                             |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/orchestrator.py:create_deep_agent`, `AgentHarness.graph`                               | Hoạt động ổn định với 7 Sub-agent; nạp file ảo `/skills/` thành công.                                                                                                |
+| **Sub-agent Delegation**                                |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/orchestrator.py:_tracked_agent`, `SubagentProxy`                                       | Phân bổ task đúng chuyên môn; cô lập lỗi từng nhánh.                                                                                                                   |
+| **Kiến trúc Modular Subagents**                       |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/subagents/`, `get_subagents_registry()`                                                | Tách rời 7 thư mục tác tử con với `config.py`, `prompt.md` và `eval/`.                                                                                              |
+| **Bộ Đánh giá Benchmark Tác tử**                  |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/eval_runner.py`, `dataset.json`                                                        | Đánh giá tự động năng lực từng Subagent độc lập.                                                                                                                      |
+| **Song song hóa Tác tử**                             |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/orchestrator.py:parallel_tasks`, `asyncio.gather`                                      | Thực thi tối đa 3 tác tử đồng thời; đo đạc đạt P50 = 13.9s cho câu hỏi đa nhiệm.                                                                                 |
+| **Checkpointer Bền vững**                             |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/core/postgres.py` (PostgreSQL Connection Pool) & `app/core/checkpointer.py` (SQLite Fallback) | 100% PostgreSQL Checkpointer trên Production với Advisory Locks; SQLite chỉ dùng offline test.                                                                                |
+| **Lưu trữ Bền vững Nháp**                          |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/core/postgres.py:persist_draft_booking_to_postgres`                                             | Đã tích hợp PostgreSQL transactional store với TTL 30 phút và graceful fallback.                                                                                           |
+| **FastMCP Tool Server & Client**                        |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/mcp/server.py`, `app/mcp/tools.py`, `app/mcp/clients.py`                                    | Chuẩn hóa toàn bộ công cụ bưu chính theo chuẩn FastMCP, hỗ trợ Stdio & SSE.                                                                                            |
+| **Giao thức A2A Protocol**                             |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `agent_card.json`, `app/core/a2a_client.py`, `/api/v1/a2a/*`                                     | Tích hợp Google Protobuf A2A SDK; xuất bản thẻ định danh năng lực tác tử.                                                                                              |
+| **Enterprise Skills System**                            |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `skills/`, `deepagents.backends.StateBackend`                                                      | 5 bộ kỹ năng doanh nghiệp UPU/VNPost nạp động vào StateBackend file ảo.                                                                                                  |
+| **Plugin Packaging Module**                             |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/plugins/vnpost_logistics/`, `vnpost_customer_care/`                                           | Đóng gói chức năng theo plugin chuẩn mở rộng doanh nghiệp.                                                                                                               |
+| **HITL Two-Phase Commit**                               |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/postal_actions.py:create_draft_booking`, `confirm_booking`                             | Chốt chặn 2 tầng (Turn-level guard + User Intent guard) hoạt động 100%.                                                                                                     |
+| **Bảo mật Phone Identity Matching & Unified Lockout** |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/postal_actions.py:cancel_booking`                                                        | Đối chiếu 4 số cuối SĐT; khóa tạm 15 phút sau 5 lần nhập sai; quy về chung 1 bộ đếm duy nhất giữa mã nháp và mã vận đơn UPU; fail-closed khi thiếu SĐT. |
+| **Lọc Ngữ cảnh Thẻ Vận đơn**                     |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `frontend/src/App.jsx:PostalActionCard`                                                              | Blacklist mã giả lập `EB123456789VN` và lọc ngữ cảnh hướng dẫn/ví dụ.                                                                                               |
+| **Quản lý Hủy Đơn Hàng**                          |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/postal_actions.py:cancel_draft_booking`, `cancel_booking`                              | Hỗ trợ hủy đơn nháp và hủy đơn đã xác nhận trước khi bưu tá đến lấy hàng.                                                                                   |
+| **Quản lý Khiếu nại HITL**                          |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `app/agents/postal_actions.py:create_draft_complaint`, `cancel_complaint`                          | Đối chiếu chuẩn thời hiệu 6/12 tháng; cam kết SLA 20/30 ngày làm việc.                                                                                                 |
+| **Đóng gói K8s Enterprise**                          |         **ĐÃ TRIỂN KHAI** *(Implemented)*         | `k8s/base/deployment.yaml`, `hpa.yaml`, `ingress.yaml`                                           | Cấu hình Kubernetes sẵn sàng cho cụm sản xuất chịu tải cao.                                                                                                              |
+| **LangGraph Interrupt API**                             |        **TRIỂN KHAI MỘT PHẦN** *(Partial)*        | `app/agents/postal_actions.py:execute_action_with_interrupt`                                         | Đã có nguyên mẫu dùng `langgraph.types.interrupt`, nhưng chưa nối vào API SSE do Web chạy chu kỳ đa lượt qua HTTP.                                               |
+| **Kết nối CSDL Thật VNPost**                         |         **MỚI CÓ THIẾT KẾ** *(Designed)*         | `app/domain/postal_services.py:track_postal_item`                                                    | Đang dùng Mock Data phục vụ Pilot; cần mở kênh VPN kết nối API thật của BCCP và Vpostcode.                                                                            |
+| **Cơ chế Phân cụm Centroid**                        |         **MỚI CÓ THIẾT KẾ** *(Designed)*         | `app/rag/centroids.py`, `app/router/classifier.py:126`                                             | Code tính khoảng cách centroid đã có sẵn nhưng chưa được truyền vector `query_vec` từ bên ngoài vào.                                                           |
+| **Distributed Vector Store**                            | **ĐÃ CONTAINER HÓA** *(Containerized & Scripted)* | `compose.yaml:vnpost_qdrant`, `scripts/sync_to_qdrant.py`, `app/rag/engine.py`                   | Cụm Qdrant v1.12 đã tích hợp Docker Compose (port 6333), sẵn sàng đồng bộ và mở rộng 100.000 tài liệu.                                                             |
+| **Hệ thống SSO & RBAC**                               |       **CHƯA TỒN TẠI** *(Not Implemented)*       | `app/api/main.py:tenant` (hiện xác thực bằng `X-API-Key`)                                      | Chưa tích hợp Active Directory / OAuth2 / Keycloak phân quyền theo phòng ban.                                                                                               |
 
 ---
 
@@ -466,24 +482,25 @@ Agent Harness triển khai cơ chế quản lý trạng thái đa tầng doanh n
 
 Hệ thống cung cấp danh mục API RESTful, SSE streaming và giao thức tác tử hoàn chỉnh tại [app/api/main.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/main.py) và [app/mcp/](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/):
 
-| Endpoint / Giao thức | Phương thức | Dữ liệu Đầu vào (Payload) | Dữ liệu Đầu ra (Response) | Mô tả Nghiệp vụ |
-| :--- | :---: | :--- | :--- | :--- |
-| `/api/chat` | `POST` | `ChatRequest` (JSON) | `ChatResponse` (JSON) | Xử lý hội thoại đồng bộ, trả về câu trả lời hoàn chỉnh kèm mã nguồn `[S#]` |
-| `/api/chat/stream` | `POST` | `ChatRequest` (JSON) | `text/event-stream` (SSE) | Phát luồng token thời gian thực, sự kiện vòng đời, trích dẫn và phân đoạn `tts_segment` |
-| `/api/actions/orders` | `GET` | Query param: `session_id` | JSON danh sách đơn hàng | Liệt kê tất cả đơn nháp, đơn chính thức, đơn hủy và khiếu nại trong phiên |
-| `/api/actions/confirm` | `POST` | `ActionConfirmRequest` (`action_type`, `draft_id`) | JSON kết quả duyệt | Duyệt trực tiếp đơn hàng hoặc khiếu nại (Human-in-the-Loop) |
-| `/api/actions/cancel` | `POST` | `ActionCancelRequest` (`action_type`, `target_id`, `reason`) | JSON kết quả hủy | Hủy đơn hàng hoặc khiếu nại trực tiếp từ giao diện (hỗ trợ xác thực SĐT) |
-| `/api/documents` | `GET`, `POST`, `DELETE` | `multipart/form-data` | JSON trạng thái tài liệu | Nạp, liệt kê và xóa tài liệu DOCX/TXT/PDF theo phiên chat hoặc toàn cục |
-| `/api/sessions` | `GET`, `DELETE` | Path/Query params | JSON danh sách phiên | Quản lý lịch sử hội thoại của người dùng |
-| `/api/tts/stream` | `POST` | `SpeechRequest` (JSON) | `audio/wav` chunked stream | Nhận luồng âm thanh WAV trực tiếp từ máy chủ ZeroTTS |
-| `/api/voice/transcribe` | `POST` | `UploadFile` (Audio WebM/WAV) | `{"text": "..."}` | Chuyển đổi giọng nói người dùng sang văn bản tiếng Việt (STT) |
-| `/api/health` | `GET` | None | `{"status": "ok", ...}` | Health check kiểm tra trạng thái dịch vụ, cấu hình router, embedding, TTS |
-| `/healthz` | `GET` | None | `{"status": "healthy"}` | Endpoint kiểm tra sức khỏe nhẹ (Liveness/Readiness probe cho K8s) |
-| `/api/v1/a2a/agent_card.json` | `GET` | None | `agent_card.json` | Thẻ căn cước kỹ thuật số của Agent phục vụ khám phá chuẩn A2A |
-| `/api/v1/a2a/tasks` | `POST` | `A2ATaskRequest` | JSON trạng thái nhiệm vụ | Tiếp nhận và thực thi ủy quyền tác vụ từ các Remote Agent bên ngoài |
-| `FastMCP Server` | `Stdio/SSE` | JSON-RPC 2.0 (`app.mcp`) | JSON-RPC 2.0 Response | Máy chủ Model Context Protocol cung cấp công cụ bưu chính chuẩn hóa |
+| Endpoint / Giao thức           |        Phương thức        | Dữ liệu Đầu vào (Payload)                                       | Dữ liệu Đầu ra (Response) | Mô tả Nghiệp vụ                                                                                      |
+| :------------------------------ | :---------------------------: | :------------------------------------------------------------------- | :---------------------------- | :------------------------------------------------------------------------------------------------------- |
+| `/api/chat`                   |           `POST`           | `ChatRequest` (JSON)                                               | `ChatResponse` (JSON)       | Xử lý hội thoại đồng bộ, trả về câu trả lời hoàn chỉnh kèm mã nguồn `[S#]`            |
+| `/api/chat/stream`            |           `POST`           | `ChatRequest` (JSON)                                               | `text/event-stream` (SSE)   | Phát luồng token thời gian thực, sự kiện vòng đời, trích dẫn và phân đoạn `tts_segment` |
+| `/api/actions/orders`         |            `GET`            | Query param: `session_id`                                          | JSON danh sách đơn hàng   | Liệt kê tất cả đơn nháp, đơn chính thức, đơn hủy và khiếu nại trong phiên              |
+| `/api/actions/confirm`        |           `POST`           | `ActionConfirmRequest` (`action_type`, `draft_id`)             | JSON kết quả duyệt         | Duyệt trực tiếp đơn hàng hoặc khiếu nại (Human-in-the-Loop)                                     |
+| `/api/actions/cancel`         |           `POST`           | `ActionCancelRequest` (`action_type`, `target_id`, `reason`) | JSON kết quả hủy           | Hủy đơn hàng hoặc khiếu nại trực tiếp từ giao diện (hỗ trợ xác thực SĐT)                 |
+| `/api/documents`              | `GET`, `POST`, `DELETE` | `multipart/form-data`                                              | JSON trạng thái tài liệu  | Nạp, liệt kê và xóa tài liệu DOCX/TXT/PDF theo phiên chat hoặc toàn cục                       |
+| `/api/sessions`               |      `GET`, `DELETE`      | Path/Query params                                                    | JSON danh sách phiên        | Quản lý lịch sử hội thoại của người dùng                                                       |
+| `/api/tts/stream`             |           `POST`           | `SpeechRequest` (JSON)                                             | `audio/wav` chunked stream  | Nhận luồng âm thanh WAV trực tiếp từ máy chủ ZeroTTS                                             |
+| `/api/voice/transcribe`       |           `POST`           | `UploadFile` (Audio WebM/WAV)                                      | `{"text": "..."}`           | Chuyển đổi giọng nói người dùng sang văn bản tiếng Việt (STT)                                |
+| `/api/health`                 |            `GET`            | None                                                                 | `{"status": "ok", ...}`     | Health check kiểm tra trạng thái dịch vụ, cấu hình router, embedding, TTS                         |
+| `/healthz`                    |            `GET`            | None                                                                 | `{"status": "healthy"}`     | Endpoint kiểm tra sức khỏe nhẹ (Liveness/Readiness probe cho K8s)                                    |
+| `/api/v1/a2a/agent_card.json` |            `GET`            | None                                                                 | `agent_card.json`           | Thẻ căn cước kỹ thuật số của Agent phục vụ khám phá chuẩn A2A                               |
+| `/api/v1/a2a/tasks`           |           `POST`           | `A2ATaskRequest`                                                   | JSON trạng thái nhiệm vụ  | Tiếp nhận và thực thi ủy quyền tác vụ từ các Remote Agent bên ngoài                          |
+| `FastMCP Server`              |         `Stdio/SSE`         | JSON-RPC 2.0 (`app.mcp`)                                           | JSON-RPC 2.0 Response         | Máy chủ Model Context Protocol cung cấp công cụ bưu chính chuẩn hóa                             |
 
 ### Tính Bền vững Schema & Xử lý Lỗi HTTP 422 (Schema Robustness):
+
 - **Chuẩn hóa Định danh Phiên (`clean_session_id`):** Ban đầu, `ChatRequest.session_id` định nghĩa kiểu nghiêm ngặt `UUID | None`. Khi Client hoặc Frontend sinh mã phiên tùy biến (như `session-1738291...`), Pydantic từ chối với lỗi `422 Unprocessable Entity` ("Dữ liệu gửi chưa hợp lệ"). Hệ thống đã nâng cấp trường này thành `session_id: str | None = None` với validator `clean_session_id` ([app/api/schemas.py:92-108](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/schemas.py#L92-L108)), hỗ trợ cả chuỗi UUID chuẩn lẫn chuỗi ký tự định danh tùy biến an toàn.
 - **Trích xuất Lỗi FastAPI Thông minh (`frontend/src/api.js`):** Khi backend trả về lỗi HTTP 4xx/5xx có cấu trúc mảng `detail: [{loc: [...], msg: "..."}]`, Frontend React tự động giải mã mảng lỗi thành thông điệp tường minh cho người dùng thay vì thông báo lỗi mập mờ.
 
@@ -535,6 +552,7 @@ Hệ thống cung cấp danh mục API RESTful, SSE streaming và giao thức t�
 ## 3.4 Phân tích Điểm nghẽn Hiệu năng (Bottlenecks) và Tiến độ Khắc phục
 
 Qua khảo sát toàn bộ codebase, hiện trạng khắc phục các điểm nghẽn kỹ thuật như sau:
+
 1. **Lưu trữ Nháp trong RAM (`_DRAFT_BOOKINGS`) $\rightarrow$ ĐÃ KHẮC PHỤC:**
    - Đã triển khai module [app/core/postgres.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/postgres.py) lưu trữ toàn bộ bản nháp đơn hàng và khiếu nại vào bảng CSDL PostgreSQL với cơ chế auto-cleanup TTL 30 phút. Giải quyết triệt để vấn đề mất nháp khi restart app hoặc chạy đa worker Uvicorn.
 2. **Khóa Đơn Ghi SQLite (Single Writer Lock) $\rightarrow$ ĐÃ KHẮC PHỤC TRIỆT ĐỂ:**
@@ -546,44 +564,45 @@ Qua khảo sát toàn bộ codebase, hiện trạng khắc phục các điểm n
 
 ---
 
-## 3.5 Hiện trạng Bộ Kiểm thử (245/245 Tests Passed Across 28 Files) và Các mảng Cần Kiểm chứng Bổ sung
+## 3.5 Hiện trạng Bộ Kiểm thử (253/253 Tests Passed Across 28 Files) và Các mảng Cần Kiểm chứng Bổ sung
 
-Bộ kiểm thử tự động của hệ thống hiện có **245 trường hợp thử nghiệm (Test Cases)** phân bố trên **28 file (27 file test + 1 conftest.py)** trong thư mục `tests/`. Kết quả chạy thực tế toàn diện: **245 passed in 181.01s (0:03:01) (100% Pass Rate)**.
+Bộ kiểm thử tự động của hệ thống hiện có **253 trường hợp thử nghiệm (Test Cases)** phân bố trên **28 file (27 file test + 1 conftest.py)** trong thư mục `tests/`. Kết quả chạy thực tế toàn diện: **253 passed in 149.72s (0:02:29) (100% Pass Rate)**.
 
-### Bảng Thống kê 245 Test Cases theo từng Module:
+### Bảng Thống kê 253 Test Cases theo từng Module:
 
-| STT | File Kiểm thử (`tests/`) | Số lượng Tests | Trọng tâm Kiểm chứng Nghiệp vụ & Kỹ thuật |
-| :---: | :--- | :---: | :--- |
-| 1 | `test_fastpath.py` | **36** | Nhận diện phép tính siêu tốc, bóc tách số tiếng Việt, chào hỏi tức thì (< 2ms), phân định số văn bản pháp luật / tháng năm với phép chia, tính lịch mở rộng |
-| 2 | `test_agents.py` | **32** | Multi-Agent Harness, Supervisor phân task, chạy song song, AST calculator, tính toán ngày tương đối UTC+7, kiểm duyệt trích dẫn claim-level |
-| 3 | `test_rag.py` | **23** | Bóc tách bảng DOCX thành cặp Cột:Giá trị, chống ZIP Bomb, Qdrant/Memory index, nhúng GPU, bảo toàn $tf$ trong BM25, cô lập session |
-| 4 | `test_action_agents.py` | **21** | Tạo đơn thể tích (chia 6000), sửa nháp, duyệt đơn (HITL), hủy đơn nháp, hủy đơn đã xác nhận, thời hiệu khiếu nại 6/12 tháng, SLA 20/30 ngày, bảo mật Phone Matching |
-| 5 | `test_schemas_ssrf.py` | **15** | Phòng chống SSRF: chặn IP nội bộ, loopback, CGNAT, link-local và cloud metadata IP |
-| 6 | `test_multiturn_flow.py` | **12** | Luồng hội thoại đa lượt chuyên sâu: Chốt chặn HITL Pure Confirmation, chặn draft cũ `not_latest_draft`, phòng chống lặp giọng nói Voice Readback, cách ly cờ Fast RAG `[[NEED_AGENT]]`, Guard STT Production, tách vần số điện thoại & mã UPU, xác thực nghiêm ngặt căn cứ `computed` |
-| 7 | `test_router.py` | **11** | Bộ định tuyến thích ứng 4 tầng (Zero-LLM), phân loại heuristic, fallback, tính toán thời gian và bưu chính chuyên biệt |
-| 8 | `test_tts.py` | **11** | Hợp đồng ZeroTTS, kiểm tra PCM WAV 16-bit, lọc thẻ trích dẫn, chuẩn hóa văn nói, bộ nhớ đệm âm thanh, hàm cắt câu `truncate_for_speech` |
-| 9 | `test_postgres.py` | **9** | PostgreSQL Checkpointer, Lưu nháp đơn hàng/khiếu nại, PostgreSQL Session Store live và graceful fallback khi offline, Sync Connection Pool Alias, Draft Created Event |
-| 10 | `test_modular_agents.py` | **8** | Đăng ký Subagents Registry, Supervisor Modular Prompt, nạp Enterprise Skills, FastMCP Server Tools/Resources, AgentCard, K8s manifests, healthz & a2a routes |
-| 11 | `test_idor_and_s3_security.py` | **8** | Bảo mật Đa Tenant: Chống tấn công IDOR duyệt/hủy chéo tenant, thực thi S3 bucket allowlist, giới hạn dung lượng upload S3 stream |
-| 12 | `test_external_mcp.py` | **8** | Kết nối MCP Server bên ngoài qua cả StdioTransport và SSETransport, mapping công cụ phân tán cho Supervisor |
-| 13 | `test_s3_ingest.py` | **5** | Kiểm tra nạp tài liệu qua S3 presigned URL an toàn và thực thi whitelist domain |
-| 14 | `test_terminology.py` | **5** | Chuẩn hóa từ điển bưu chính, phát hiện từ khóa, gợi ý thuật ngữ, hậu xử lý số tiền |
-| 15 | `test_prompts.py` | **5** | Ranh giới tài liệu `[TÀI LIỆU]`, thoát thẻ đóng chống Indirect Prompt Injection |
-| 16 | `test_api.py` | **4** | Endpoint FastAPI: upload tài liệu, chat SSE streaming, phân quyền tenant |
-| 17 | `test_context_offloading_and_streaming_tts.py` | **4** | Giảm tải ngữ cảnh tài liệu lớn sang file ảo, streaming TTS phân đoạn theo câu |
-| 18 | `test_a2a_contract.py` | **4** | Giao thức Agent-to-Agent SDK, mã hóa giải mã Google Protobuf Message/Part, hợp đồng Thẻ định danh Agent Card |
-| 19 | `test_mcp_and_action_security.py` | **4** | Xác thực token MCP SSE transport, ngăn chặn giả mạo tenant ID, chống hủy bừa UPU tracking, xác thực số điện thoại qua REST |
-| 20 | `test_fast_rag_edge_cases.py` | **3** | Xử lý biên Fast RAG: tính nhẩm trực tiếp, lọc overlap từ khóa |
-| 21 | `test_checkpointer.py` | **3** | Lưu trữ phiên đa lượt bằng SQLite checkpointer và kiểm thử MemorySaver |
-| 22 | `test_is_greeting.py` | **3** | Phân định chào hỏi thuần túy vs câu hỏi nghiệp vụ bưu chính |
-| 23 | `test_skill_scoping.py` | **3** | Phân quyền truy xuất kỹ năng doanh nghiệp: cô lập tool `read_file` chỉ đọc file kỹ năng thuộc phạm vi của Subagent được gán |
-| 24 | `test_stt.py` | **3** | Bộ chuyển đổi giọng nói STT (Speech-to-Text), Chốt chặn Production Guard, endpoint `/api/voice/transcribe` |
-| 25 | `test_embedding_cache.py` | **2** | Bộ nhớ đệm Vector 2 tầng: RAM LRU cache và PostgreSQL binary BYTEA cache (tách biệt query cache và document cache) |
-| 26 | `test_rate_limit_and_security.py` | **2** | Sliding Window Rate Limiter và Token Bucket bảo vệ API chống DDoS, trả về mã HTTP 429 Retry-After |
-| 27 | `test_live_contract.py` | **1** | Hợp đồng kết nối thực tế với client LLM/Embedding |
-| **Tổng** | **28 files** (27 tests + conftest) | **245 tests** | **245 PASSED (100% Pass Rate in ~3 min)** |
+|       STT       | File Kiểm thử (`tests/`)                     |  Số lượng Tests  | Trọng tâm Kiểm chứng Nghiệp vụ & Kỹ thuật                                                                                                                                                                                                                                                                                                                                                |
+| :-------------: | :----------------------------------------------- | :-----------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|        1        | `test_fastpath.py`                             |    **36**    | Nhận diện phép tính siêu tốc, bóc tách số tiếng Việt, chào hỏi tức thì (< 2ms), phân định số văn bản pháp luật / tháng năm với phép chia, tính lịch mở rộng                                                                                                                                                                                                       |
+|        2        | `test_agents.py`                               |    **32**    | Multi-Agent Harness, Supervisor phân task, chạy song song, AST calculator, tính toán ngày tương đối UTC+7, kiểm duyệt trích dẫn claim-level                                                                                                                                                                                                                                         |
+|        3        | `test_rag.py`                                  |    **23**    | Bóc tách bảng DOCX thành cặp Cột:Giá trị, chống ZIP Bomb, Qdrant/Memory index, nhúng GPU, bảo toàn $tf$ trong BM25, cô lập session                                                                                                                                                                                                                                               |
+|        4        | `test_action_agents.py`                        |    **21**    | Tạo đơn thể tích (chia 6000), sửa nháp, duyệt đơn (HITL), hủy đơn nháp, hủy đơn đã xác nhận, thời hiệu khiếu nại 6/12 tháng, SLA 20/30 ngày, bảo mật Phone Matching                                                                                                                                                                                                 |
+|        5        | `test_schemas_ssrf.py`                         |    **15**    | Phòng chống SSRF: chặn IP nội bộ, loopback, CGNAT, link-local và cloud metadata IP                                                                                                                                                                                                                                                                                                         |
+|        6        | `test_multiturn_flow.py`                       |    **18**    | Luồng hội thoại đa lượt chuyên sâu: Chốt chặn HITL Pure Confirmation, chặn draft cũ `not_latest_draft`, phòng chống lặp giọng nói Voice Readback, cách ly cờ Fast RAG `[[NEED_AGENT]]`, Guard STT Production, tách vần SĐT & mã UPU, nhận diện ý định tiếng Việt không dấu, khóa dò quét SĐT, fail-closed khi thiếu SĐT, chuẩn hóa mã nháp cho TTS |
+|        7        | `test_router.py`                               |    **11**    | Bộ định tuyến thích ứng 4 tầng (Zero-LLM), phân loại heuristic, fallback, tính toán thời gian và bưu chính chuyên biệt                                                                                                                                                                                                                                                          |
+|        8        | `test_tts.py`                                  |    **12**    | Hợp đồng ZeroTTS, kiểm tra PCM WAV 16-bit, lọc thẻ trích dẫn, chuẩn hóa văn nói, bộ nhớ đệm âm thanh, hàm cắt câu `truncate_for_speech`, chuẩn hóa đọc số nhà có dấu xuyệt (66/2/29 -> trên), viết tắt hành chính (P. -> Phường, TP. -> Thành phố), bảo toàn từ thông thường (BK), chống lặp 'ngày ngày'                                       |
+|        9        | `test_postgres.py`                             |     **9**     | PostgreSQL Checkpointer, Lưu nháp đơn hàng/khiếu nại, PostgreSQL Session Store live và graceful fallback khi offline, Sync Connection Pool Alias, Draft Created Event                                                                                                                                                                                                                    |
+|       10       | `test_modular_agents.py`                       |     **8**     | Đăng ký Subagents Registry, Supervisor Modular Prompt, nạp Enterprise Skills, FastMCP Server Tools/Resources, AgentCard, K8s manifests, healthz & a2a routes                                                                                                                                                                                                                                 |
+|       11       | `test_idor_and_s3_security.py`                 |     **8**     | Bảo mật Đa Tenant: Chống tấn công IDOR duyệt/hủy chéo tenant, thực thi S3 bucket allowlist, giới hạn dung lượng upload S3 stream                                                                                                                                                                                                                                                   |
+|       12       | `test_external_mcp.py`                         |     **8**     | Kết nối MCP Server bên ngoài qua cả StdioTransport và SSETransport, mapping công cụ phân tán cho Supervisor                                                                                                                                                                                                                                                                            |
+|       13       | `test_s3_ingest.py`                            |     **5**     | Kiểm tra nạp tài liệu qua S3 presigned URL an toàn và thực thi whitelist domain                                                                                                                                                                                                                                                                                                           |
+|       14       | `test_terminology.py`                          |     **5**     | Chuẩn hóa từ điển bưu chính, phát hiện từ khóa, gợi ý thuật ngữ, hậu xử lý số tiền                                                                                                                                                                                                                                                                                           |
+|       15       | `test_prompts.py`                              |     **5**     | Ranh giới tài liệu `[TÀI LIỆU]`, thoát thẻ đóng chống Indirect Prompt Injection                                                                                                                                                                                                                                                                                                      |
+|       16       | `test_api.py`                                  |     **4**     | Endpoint FastAPI: upload tài liệu, chat SSE streaming, phân quyền tenant                                                                                                                                                                                                                                                                                                                     |
+|       17       | `test_context_offloading_and_streaming_tts.py` |     **4**     | Giảm tải ngữ cảnh tài liệu lớn sang file ảo, streaming TTS phân đoạn theo câu                                                                                                                                                                                                                                                                                                        |
+|       18       | `test_a2a_contract.py`                         |     **4**     | Giao thức Agent-to-Agent SDK, mã hóa giải mã Google Protobuf Message/Part, hợp đồng Thẻ định danh Agent Card                                                                                                                                                                                                                                                                          |
+|       19       | `test_mcp_and_action_security.py`              |     **5**     | Xác thực token MCP SSE transport, ngăn chặn giả mạo tenant ID, chống hủy bừa UPU tracking, xác thực số điện thoại qua REST, kiểm chứng khóa thử sai thống nhất (Unified Lock Key) khi xen kẽ mã nháp và mã vận đơn UPU                                                                                                                                              |
+|       20       | `test_fast_rag_edge_cases.py`                  |     **3**     | Xử lý biên Fast RAG: tính nhẩm trực tiếp, lọc overlap từ khóa                                                                                                                                                                                                                                                                                                                          |
+|       21       | `test_checkpointer.py`                         |     **3**     | Lưu trữ phiên đa lượt bằng SQLite checkpointer và kiểm thử MemorySaver                                                                                                                                                                                                                                                                                                                 |
+|       22       | `test_is_greeting.py`                          |     **3**     | Phân định chào hỏi thuần túy vs câu hỏi nghiệp vụ bưu chính                                                                                                                                                                                                                                                                                                                         |
+|       23       | `test_skill_scoping.py`                        |     **3**     | Phân quyền truy xuất kỹ năng doanh nghiệp: cô lập tool `read_file` chỉ đọc file kỹ năng thuộc phạm vi của Subagent được gán                                                                                                                                                                                                                                                |
+|       24       | `test_stt.py`                                  |     **3**     | Bộ chuyển đổi giọng nói STT (Speech-to-Text), Chốt chặn Production Guard, endpoint `/api/voice/transcribe`                                                                                                                                                                                                                                                                             |
+|       25       | `test_embedding_cache.py`                      |     **2**     | Bộ nhớ đệm Vector 2 tầng: RAM LRU cache và PostgreSQL binary BYTEA cache (tách biệt query cache và document cache)                                                                                                                                                                                                                                                                      |
+|       26       | `test_rate_limit_and_security.py`              |     **2**     | Sliding Window Rate Limiter và Token Bucket bảo vệ API chống DDoS, trả về mã HTTP 429 Retry-After                                                                                                                                                                                                                                                                                         |
+|       27       | `test_live_contract.py`                        |     **1**     | Hợp đồng kết nối thực tế với client LLM/Embedding                                                                                                                                                                                                                                                                                                                                        |
+| **Tổng** | **28 files** (27 tests + conftest)         | **253 tests** | **253 PASSED (100% Pass Rate in ~2.5 min)**                                                                                                                                                                                                                                                                                                                                                |
 
 ### Phân tích Trọng tâm 12 Test Cases Luồng Hội thoại Đa Lượt (`test_multiturn_flow.py`):
+
 1. `test_confirm_keywords_and_hitl_gate`: Kiểm chứng thuật toán phân tách từ khóa xác nhận và từ đệm giao tiếp.
 2. `test_booking_multiturn_flow`: Kiểm chứng quy trình tạo đơn hàng nháp qua chat, chuyển giao diện sang thẻ duyệt, và xác nhận ở lượt tiếp theo.
 3. `test_complaint_multiturn_flow`: Kiểm chứng quy trình lập phiếu khiếu nại bưu phẩm đa lượt và lưu trữ vé CRM.
@@ -598,6 +617,7 @@ Bộ kiểm thử tự động của hệ thống hiện có **245 trường h�
 12. `test_voice_readback_full_turn_calls_track_item`: Kiểm chứng luồng giọng nói toàn trình: khách hàng xác nhận "đúng rồi" bằng giọng nói lập tức kích hoạt `track_item` mà không hỏi lặp lại.
 
 ### Các phần kiểm thử cần bổ sung khi triển khai quy mô lớn:
+
 1. **Load Test & Concurrency Stress Test:** Kiểm thử tải đồng thời 50 - 100 người dùng chat đồng thời qua Locust/k6 để đánh giá độ trễ xếp hàng và khả năng chịu tải của cụm máy chủ.
 2. **E2E Multi-Worker Verification:** Kiểm thử luồng đặt đơn và duyệt đơn khi ứng dụng chạy trên cụm 4 worker phía sau Nginx Reverse Proxy.
 3. **Retrieval Benchmark IR Metrics:** Thu thập tập 200 câu hỏi nghiệp vụ thực tế có Ground-Truth của VNPost để đo các chỉ số IR chuẩn: Recall@5, MRR@5 và NDCG@5.
@@ -609,6 +629,7 @@ Bộ kiểm thử tự động của hệ thống hiện có **245 trường h�
 Hệ thống lưu trữ và quản trị tập trung toàn bộ kết quả đo đạc benchmark thực tế, đối sánh kiến trúc và thẩm định năng lực tác tử trong thư mục [reports/](file:///c:/Users/admin/Downloads/vnpost_deepagent/reports/). Dưới đây là các kết quả thực nghiệm cập nhật ngày 21/10/2026:
 
 ### 1. Báo cáo Chi tiết Định tuyến & Độ trễ (`architecture_metrics.json`)
+
 *Tập dữ liệu kiểm thử: [evaluation/architecture_benchmark.jsonl](file:///c:/Users/admin/Downloads/vnpost_deepagent/evaluation/architecture_benchmark.jsonl) gồm 8 kịch bản đại diện.*
 
 - **Tỷ lệ hoàn thành:** **100% (8/8)**, 0 lỗi, 0 sự cố timeout.
@@ -622,35 +643,37 @@ Hệ thống lưu trữ và quản trị tập trung toàn bộ kết quả đo 
 
 ### 2. Bảng Đối sánh Thực nghiệm 3 Chế độ Thực thi (`architecture_comparison.json`)
 
-| Tiêu chí Thực nghiệm | Chế độ `auto` (Thích ứng - Khuyến nghị) | Chế độ `fast` (Cưỡng bức Fast RAG) | Chế độ `deep` (Cưỡng bức Deep Agent) |
-| :--- | :---: | :---: | :---: |
-| **Độ trễ trung vị (P50 Latency)** | **328 ms** | **234 ms** | **375 ms** |
-| **Độ trễ phân vị cao (P95 Latency)** | 23.250 ms | 18.750 ms | 20.906 ms |
-| **Thời gian nhận token đầu (P50 TTFT)** | **313 ms** | **203 ms** | **344 ms** |
-| **Số lượt gọi LLM trung bình** | **2.25 lượt** | 0.75 lượt | 3.75 lượt |
-| **Số lượt truy xuất tài liệu (RAG)** | 0.75 lượt | 0.75 lượt | 0.75 lượt |
-| **Tỷ lệ trúng bộ nhớ đệm (Cache Hit)** | **0.38** | 0.00 | **0.75** |
-| **Số tác vụ ủy quyền cho Subagent** | 0.75 tác vụ | 0.00 tác vụ | 1.50 tác vụ |
-| **Nhận định & Khuyến nghị** | **Hiệu quả tối ưu nhất:** Tự động cắt giảm 100% LLM token cho Tier 0, kích hoạt Fast RAG cho câu đơn ý và chỉ mở rộng đa tác tử khi thực sự cần thiết | Tốc độ nhanh nhất nhưng bị giới hạn không thể chạy công cụ tạo đơn hàng, tính cước hoặc phân tích đa chặng | Toàn diện nhất về năng lực suy luận nhưng gây lãng phí tài nguyên và chi phí token cho các câu chào hỏi đơn giản |
+| Tiêu chí Thực nghiệm                            |                                                                    Chế độ `auto` (Thích ứng - Khuyến nghị)                                                                    |                                             Chế độ `fast` (Cưỡng bức Fast RAG)                                             |                                              Chế độ `deep` (Cưỡng bức Deep Agent)                                              |
+| :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------: |
+| **Độ trễ trung vị (P50 Latency)**         |                                                                                    **328 ms**                                                                                    |                                                          **234 ms**                                                          |                                                            **375 ms**                                                            |
+| **Độ trễ phân vị cao (P95 Latency)**     |                                                                                       23.250 ms                                                                                       |                                                              18.750 ms                                                              |                                                               20.906 ms                                                               |
+| **Thời gian nhận token đầu (P50 TTFT)**   |                                                                                    **313 ms**                                                                                    |                                                          **203 ms**                                                          |                                                            **344 ms**                                                            |
+| **Số lượt gọi LLM trung bình**           |                                                                                 **2.25 lượt**                                                                                 |                                                             0.75 lượt                                                             |                                                              3.75 lượt                                                              |
+| **Số lượt truy xuất tài liệu (RAG)**    |                                                                                      0.75 lượt                                                                                      |                                                             0.75 lượt                                                             |                                                              0.75 lượt                                                              |
+| **Tỷ lệ trúng bộ nhớ đệm (Cache Hit)** |                                                                                     **0.38**                                                                                     |                                                                0.00                                                                |                                                             **0.75**                                                             |
+| **Số tác vụ ủy quyền cho Subagent**      |                                                                                     0.75 tác vụ                                                                                     |                                                            0.00 tác vụ                                                            |                                                             1.50 tác vụ                                                             |
+| **Nhận định & Khuyến nghị**              | **Hiệu quả tối ưu nhất:** Tự động cắt giảm 100% LLM token cho Tier 0, kích hoạt Fast RAG cho câu đơn ý và chỉ mở rộng đa tác tử khi thực sự cần thiết | Tốc độ nhanh nhất nhưng bị giới hạn không thể chạy công cụ tạo đơn hàng, tính cước hoặc phân tích đa chặng | Toàn diện nhất về năng lực suy luận nhưng gây lãng phí tài nguyên và chi phí token cho các câu chào hỏi đơn giản |
 
 ### 3. Báo cáo Đánh giá Năng lực Độc lập 7 Tác tử Con (`subagents_benchmark.json`)
+
 *Thực thi thông qua runner đánh giá tự động [app/agents/eval_runner.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/eval_runner.py).*
 
 - **Tổng số tác tử tham gia đánh giá:** 7/7 Tác tử con.
 - **Tỷ lệ đạt chuẩn:** **7/7 (100% Pass Rate)**.
 - **Chỉ số sức khỏe toàn hệ thống (Overall Health):** **`healthy`**.
 
-| Tác tử con (Subagent) | Vai trò nghiệp vụ chuyên trách | Số mẫu thử | Độ chính xác | Thời gian thực thi | Trạng thái thẩm định |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **`tracking-agent`** | Tra cứu bưu phẩm UPU S10, bóc tách tiến trình phát | 3/3 | **100.0%** | 0.0001 s | ✅ ĐẠT CHUẨN |
-| **`booking-agent`** | Khởi tạo đơn nháp, đối soát thể tích chia 6000, HITL | 2/2 | **100.0%** | 0.0000 s | ✅ ĐẠT CHUẨN |
-| **`complaint-agent`** | Tiếp nhận khiếu nại, đối soát thời hiệu 6/12 tháng | 1/1 | **100.0%** | 0.0000 s | ✅ ĐẠT CHUẨN |
-| **`analyst-agent`** | AST Math sandbox, tính ngày tháng tương đối UTC+7 | 1/1 | **100.0%** | 0.0000 s | ✅ ĐẠT CHUẨN |
-| **`post-office-agent`** | Danh bạ bưu điện VNPost, mã số Vpostcode & GPS | 1/1 | **100.0%** | 0.0000 s | ✅ ĐẠT CHUẨN |
-| **`rag-agent`** | Truy xuất điều lệ LlamaIndex, trích dẫn văn bản [S#] | 1/1 | **100.0%** | 0.0002 s | ✅ ĐẠT CHUẨN |
-| **`writer-agent`** | Soạn thảo phản hồi hành chính theo cơ chế Fork state | 1/1 | **100.0%** | 0.0000 s | ✅ ĐẠT CHUẨN |
+| Tác tử con (Subagent)         | Vai trò nghiệp vụ chuyên trách                            | Số mẫu thử | Độ chính xác | Thời gian thực thi | Trạng thái thẩm định |
+| :------------------------------ | :------------------------------------------------------------- | :-----------: | :--------------: | :------------------: | :-----------------------: |
+| **`tracking-agent`**    | Tra cứu bưu phẩm UPU S10, bóc tách tiến trình phát     |      3/3      | **100.0%** |       0.0001 s       |      ✅ ĐẠT CHUẨN      |
+| **`booking-agent`**     | Khởi tạo đơn nháp, đối soát thể tích chia 6000, HITL |      2/2      | **100.0%** |       0.0000 s       |      ✅ ĐẠT CHUẨN      |
+| **`complaint-agent`**   | Tiếp nhận khiếu nại, đối soát thời hiệu 6/12 tháng   |      1/1      | **100.0%** |       0.0000 s       |      ✅ ĐẠT CHUẨN      |
+| **`analyst-agent`**     | AST Math sandbox, tính ngày tháng tương đối UTC+7       |      1/1      | **100.0%** |       0.0000 s       |      ✅ ĐẠT CHUẨN      |
+| **`post-office-agent`** | Danh bạ bưu điện VNPost, mã số Vpostcode & GPS           |      1/1      | **100.0%** |       0.0000 s       |      ✅ ĐẠT CHUẨN      |
+| **`rag-agent`**         | Truy xuất điều lệ LlamaIndex, trích dẫn văn bản [S#]   |      1/1      | **100.0%** |       0.0002 s       |      ✅ ĐẠT CHUẨN      |
+| **`writer-agent`**      | Soạn thảo phản hồi hành chính theo cơ chế Fork state   |      1/1      | **100.0%** |       0.0000 s       |      ✅ ĐẠT CHUẨN      |
 
 ### 4. Đánh giá Khả năng Xử lý Đồng thời Tác tử Con (`parallel_subagents_demo.json`)
+
 *Tập dữ liệu kiểm thử: [evaluation/parallel_subagents_benchmark.jsonl](file:///c:/Users/admin/Downloads/vnpost_deepagent/evaluation/parallel_subagents_benchmark.jsonl).*
 
 - **Cơ chế khống chế quota:** Hệ thống sử dụng `run.slots = asyncio.Semaphore(settings.max_parallel_subagents)` với ngưỡng mặc định = 3, khống chế không bao giờ phát sinh vượt quá 3 tác tử con hoặc 3 cuộc gọi LLM đồng thời trong cùng một thời điểm.
@@ -669,36 +692,36 @@ Hệ thống lưu trữ và quản trị tập trung toàn bộ kết quả đo 
 ```mermaid
 graph TD
     Client["Trình duyệt Người dùng (React 18 + Vite SPA)"]
-    
+  
     subgraph IngressLayer ["Lớp Cổng Giao tiếp & Ngoại vi (app/api)"]
         API["FastAPI Application (main.py)"]
         SSRF["SSRF Guard & Schemas (schemas.py)"]
         SSE["SSE Event Streamer"]
     end
-    
+  
     subgraph ServiceLayer ["Lớp Điều phối Dịch vụ (app/service.py)"]
         Svc["ChatService (Nhạc trưởng trung tâm)"]
         SLock["Session Lock Manager"]
         Store["PostgreSQL Session Store<br/>(Bảng sessions & replies)"]
     end
-    
+  
     subgraph RouterLayer ["Lớp Định tuyến Tín hiệu Zero-LLM (app/router)"]
         FP{"Fastpath (< 1ms)<br/>fastpath.py"}
         Classify{"Adaptive Classifier (< 5ms)<br/>classifier.py"}
     end
-    
+  
     subgraph ExecutionPaths ["3 Đường Thực thi Vật lý"]
         Path0["Đường 1: Local Answer (Tầng 0)<br/>safe_calculate / Date UTC+7 / Chitchat"]
         Path1["Đường 2: Fast RAG Pipeline (Tầng 1)<br/>FastRAGExecutor (1 RAG + 1 LLM)"]
         Path2["Đường 3: Deep Agent Harness (Tầng 2 & 3)<br/>AgentHarness.invoke()"]
     end
-    
+  
     subgraph DeepAgentHarness ["Agent Harness Phân cấp (app/agents)"]
         Supervisor["vnpost-supervisor (Deep Agent Graph)"]
         PTasks["parallel_tasks Tool (Asyncio.gather)"]
         Checkpointer["PersistentPostgresCheckpointer<br/>(PostgreSQL Pool & Advisory Locks)"]
         StateMem["StateBackend (Filesystem Middleware)<br/>/skills/ & /evidence/prefetched_sources.json"]
-        
+      
         subgraph SubAgents ["7 Sub-agents Chuyên trách (Isolated / Fork)"]
             W_RAG["rag-agent (LlamaIndex)"]
             W_ANA["analyst-agent (AST/Date)"]
@@ -709,13 +732,13 @@ graph TD
             W_WR["writer-agent (Fork Writer)"]
         end
     end
-    
+  
     subgraph EnterpriseBackends ["Lớp Dữ liệu & Dịch vụ Doanh nghiệp"]
         LlamaRAG["Hybrid RAG Engine (app/rag/engine.py)<br/>Docx/PDF + BM25Plus + Vector + Reranker"]
         Actions["Postal Actions (app/agents/postal_actions.py)<br/>HITL Drafts, Booking & Cancellation"]
         TTS["ZeroTTS & STT (app/tts)<br/>Máy chủ Giọng nói VNPost"]
     end
-    
+  
     Client -->|"HTTP / SSE"| API
     API --> SSRF --> Svc
     Svc --> SLock
@@ -724,18 +747,18 @@ graph TD
     FP -->|"Câu hỏi nghiệp vụ"| Classify
     Classify -->|"Tier 1"| Path1
     Classify -->|"Tier 2 / 3"| Path2
-    
+  
     Path1 --> LlamaRAG
     Path2 --> Supervisor
     Supervisor --> Checkpointer
     Supervisor --> StateMem
     Supervisor --> PTasks
     PTasks --> SubAgents
-    
+  
     W_RAG --> LlamaRAG
     W_BK --> Actions
     W_CP --> Actions
-    
+  
     Svc --> TTS
     Svc --> Store
     Svc -->|"Stream Token & Events"| SSE --> Client
@@ -754,7 +777,7 @@ sequenceDiagram
     participant FastRAG as FastRAGExecutor (app/rag)
     participant Deep as AgentHarness (app/agents)
     participant Val as validate_answer()
-    
+  
     User->>Svc: Gửi câu hỏi (ChatRequest)
     Svc->>Router: Kiểm tra Fastpath (local_answer)
     alt Khớp Chào hỏi / Phép tính AST thuần (Tầng 0)
@@ -797,7 +820,7 @@ sequenceDiagram
     participant Svc as ChatService & API
     participant Sup as vnpost-supervisor
     participant Booking as booking-agent (postal_actions.py)
-    
+  
     Note over User,Booking: LƯỢT 1: TIẾP NHẬN YÊU CẦU & LẬP PHIẾU NHÁP (DRAFT PHASE)
     User->>UI: "Tôi muốn gửi gói hàng 3kg từ Hà Nội đi Đà Nẵng kích thước 50x40x30cm"
     UI->>Svc: POST /api/chat
@@ -810,7 +833,7 @@ sequenceDiagram
     Booking-->>Sup: Trạng thái WAITING_CONFIRMATION + Tóm tắt cước phí
     Sup-->>Svc: Câu trả lời chứa bảng tóm tắt + Dừng lượt chờ duyệt
     Svc-->>UI: Hiển thị văn bản kèm <PostalActionCard> (Nút Duyệt, Hủy, Sửa)
-    
+  
     alt KỊCH BẢN A: KHÁCH HÀNG BẤM NÚT XÁC NHẬN (LƯỢT 2)
         User->>UI: Bấm nút "Xác nhận đặt đơn" (gửi text hoặc gọi /api/actions/confirm)
         UI->>Svc: POST /api/actions/confirm { action_type: 'booking', draft_id: 'BK-DRAFT-XXXX' }
@@ -843,7 +866,7 @@ sequenceDiagram
     participant STT as SpeechTranscriber (Whisper/Conformer)
     participant Svc as ChatService (service.py)
     participant TTS as Máy chủ ZeroTTS VNPost
-    
+  
     Note over User,TTS: 1. CHIỀU VÀO: NHẬN DIỆN GIỌNG NÓI (SPEECH-TO-TEXT)
     User->>UI: Bấm nút Mic, nói câu hỏi tiếng Việt
     UI->>UI: Ghi âm qua MediaRecorder (Audio Blob WebM)
@@ -851,7 +874,7 @@ sequenceDiagram
     API->>STT: transcribe(audio_bytes, language='vi')
     STT-->>API: Trả về văn bản: "Cước bưu phẩm gửi đi Đà Nẵng bao nhiêu tiền?"
     API-->>UI: Hiển thị văn bản vào ô nhập câu hỏi
-    
+  
     Note over User,TTS: 2. XỬ LÝ CHAT & SINH PHÂN ĐOẠN ÂM THANH (STREAMING TTS)
     UI->>API: POST /api/chat/stream (voice=True, stream_voice=True)
     API->>Svc: chat(..., queue)
@@ -869,6 +892,7 @@ sequenceDiagram
 ```
 
 ### Các Nâng cấp Trọng yếu trong Pipeline Âm thanh Hai chiều:
+
 1. **Phòng chống Vòng lặp Xác nhận Giọng nói (Voice Readback Multi-Turn Prevention):**
    - Khi Trợ lý phát sinh câu hỏi slot prompt (như *"Có phải bạn muốn tra cứu mã vận đơn...?"*), hệ thống tự động ghi nhận cờ `_open_flow = True` vào ngữ cảnh phiên.
    - Khi người dùng phản hồi ngắn gọn bằng giọng nói (`voice_input=True`, ví dụ *"đúng rồi"*, *"chính xác"*), bộ định tuyến thích ứng trực tiếp dispatch vào action nghiệp vụ `track_item` / Sub-agent tương ứng.
@@ -885,38 +909,38 @@ sequenceDiagram
 
 *Bảng đối chiếu toàn diện giữa yêu cầu kỹ thuật của hệ thống, module kiến trúc, file mã nguồn và bộ test tự động xác thực:*
 
-| Mã YC | Yêu cầu Kỹ thuật Doanh nghiệp | Phân hệ Kiến trúc | File Mã nguồn Triển khai & Ký hiệu Lõi (Symbol) | Test Cases Xác thực Thực tế (`tests/`) | Trạng thái Thẩm định |
-| :---: | :--- | :--- | :--- | :--- | :---: |
-| **REQ-01** | Khung tác tử Deep Agent phân cấp (Supervisor-Worker) | `app/agents` | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `AgentHarness`, `create_deep_agent`, `vnpost-supervisor` | `test_agents.py::test_harness_graph_runs_supervisor`, `test_agents.py::test_harness_action_subagents_registered` | **100% PASS** |
-| **REQ-02** | 7 Sub-agent chuyên biệt chạy chế độ cô lập (`isolated`/`fork`) | `app/agents` | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `_tracked_agent`, `SubagentProxy`, `roles`, `descriptions` | `test_agents.py::test_subagent_budget_enforced`, `test_agents.py::test_sanitized_errors` | **100% PASS** |
-| **REQ-03** | Khởi chạy Sub-agent song song có kiểm soát đồng thời | `app/agents` | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `parallel_tasks`, `asyncio.gather`, `run.slots` | `test_agents.py::test_parallel_tasks_tool`, `test_agents.py::test_parallel_tasks_handles_agent_failures` | **100% PASS** |
-| **REQ-04** | Lưu trữ phiên bền vững đa lượt qua PostgreSQL Checkpointer (kèm SQLite fallback cho unit test) | `app/core` | [app/core/postgres.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/postgres.py), [app/core/checkpointer.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/checkpointer.py) | `test_postgres.py::test_postgres_lazy_checkpointer_instantiation`, `test_checkpointer.py::test_sqlite_checkpointer_roundtrip` | **100% PASS** |
-| **REQ-05** | Giảm tải ngữ cảnh RAG qua File ảo (`StateBackend`) | `app/agents` | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `_load_enterprise_skills`, `/evidence/prefetched_sources.json` | `test_context_offloading_and_streaming_tts.py::test_context_offloading_evidence_file` | **100% PASS** |
-| **REQ-06** | Lõi Hybrid RAG (Docx Table + Vector + BM25Plus + RRF + Reranker) | `app/rag` | [app/rag/engine.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/rag/engine.py): `KnowledgeBase`, `SentenceSplitter`, `BM25Plus`, `filter_relevant_hits` | `test_rag.py::test_docx_preserves_tables_and_locations`, `test_rag.py::test_reranker_reorders_only_the_hybrid_candidate_pool` (21 tests) | **100% PASS** |
-| **REQ-07** | Đường tắt cục bộ Tầng 0 không gọi LLM (< 1ms) | `app/router` | [app/router/fastpath.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/router/fastpath.py): `local_answer`, `try_arithmetic`, `app/agents/calculator.py:safe_calculate` | `test_fastpath.py::test_calc`, `test_fastpath.py::test_not_calc`, `test_fastpath.py::test_chitchat` (36 tests) | **100% PASS** |
-| **REQ-08** | Bộ định tuyến thích ứng 9 luật ưu tiên Zero-LLM (< 5ms) | `app/router` | [app/router/classifier.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/router/classifier.py): `rule_based_decision`, `classify_query_adaptive` | `test_router.py::test_router_classification_heuristics`, `test_router.py::test_router_temporal_calculation` (11 tests) | **100% PASS** |
-| **REQ-09** | Fast RAG Pipeline 1 bước kèm Cổng nguồn Source Gate | `app/rag` | [app/rag/fast_rag.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/rag/fast_rag.py): `FastRAGExecutor.prepare`, `execute`, `stream` | `test_router.py::test_fast_rag_execution_in_service`, `test_fast_rag_edge_cases.py` (3 tests) | **100% PASS** |
-| **REQ-10** | Quy trình Tạo đơn hàng 2 pha (HITL Booking) chuẩn 6000 | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `create_draft_booking`, `confirm_booking` | `test_action_agents.py::test_booking_bulky_calculation_and_draft`, `test_multiturn_flow.py::test_booking_multiturn_flow` | **100% PASS** |
-| **REQ-11** | Chốt chặn bảo vệ HITL Pure Confirmation & Ngăn chặn lộ draft cũ | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `_is_pure_confirmation`, `_FILLER_RE`, `not_latest_draft` guard | `test_multiturn_flow.py::test_confirm_keywords_and_hitl_gate`, `test_multiturn_flow.py::test_confirm_with_data_is_blocked`, `test_multiturn_flow.py::test_two_drafts_old_card_blocked_by_not_latest_draft` | **100% PASS** |
-| **REQ-12** | Quy trình Hủy đơn hàng bưu gửi (Đơn nháp & Đơn đã tạo) | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `cancel_draft_booking`, `cancel_booking` | `test_action_agents.py::test_cancel_booking_confirmed_order`, `test_action_agents.py::test_cancel_draft_booking_auto_detect_latest` | **100% PASS** |
-| **REQ-13** | Quy trình Khiếu nại bưu phẩm, thời hiệu 6/12 tháng & Hủy khiếu nại | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `create_draft_complaint`, `confirm_complaint`, `cancel_complaint` | `test_action_agents.py::test_complaint_statute_of_limitations_and_draft`, `test_multiturn_flow.py::test_complaint_multiturn_flow` | **100% PASS** |
-| **REQ-14** | Tra cứu danh sách đơn hàng & khiếu nại trong phiên | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `list_my_orders`, `get_session_drafts` | `test_action_agents.py::test_list_my_orders_summary`, `test_action_agents.py::test_session_isolation_for_drafts` | **100% PASS** |
-| **REQ-15** | Định vị bưu cục gần nhất theo tọa độ GPS và link Maps | `app/domain` | [app/domain/postal_services.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/domain/postal_services.py): `find_nearest_post_offices` | `test_action_agents.py::test_find_nearest_post_office_gps`, `test_action_agents.py::test_find_nearest_post_office_invalid_coords` | **100% PASS** |
-| **REQ-16** | Kiểm duyệt trích dẫn nguồn cấp Claim & Xác thực Grounding `computed` | `app/agents` | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `validate_answer`, `tokens`, `computed_agents` check | `test_agents.py::test_claim_level_citation_scrubbing`, `test_multiturn_flow.py::test_computed_not_from_code_pattern` | **100% PASS** |
-| **REQ-17** | Phòng vệ tấn công SSRF trên URL và S3 Presigned URL | `app/api` | [app/api/schemas.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/schemas.py): `_validate_safe_url`, `_is_private_ip` | `test_schemas_ssrf.py` (15 tests), `test_s3_ingest.py` (5 tests) | **100% PASS** |
-| **REQ-18** | Tích hợp Giọng nói ZeroTTS (WAV & Chunked Stream) & Chuẩn hóa Ngữ âm | `app/tts` | [app/tts/service.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/tts/service.py): `ZeroTTS`, `spoken_text`, `truncate_for_speech` | `test_tts.py` (11 tests), `test_multiturn_flow.py::test_spoken_text_phone_and_code` | **100% PASS** |
-| **REQ-19** | Nhận diện giọng nói tiếng Việt STT qua Micro & Production Guard | `app/tts` | [app/tts/stt.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/tts/stt.py): `SpeechTranscriber.transcribe`, `settings.is_production` check | `test_stt.py` (3 tests), `test_multiturn_flow.py::test_stt_production_no_simulated` | **100% PASS** |
-| **REQ-20** | Khởi động ấm hệ thống triệt tiêu Cold-Start (Warmup) | `app/service` | [app/service.py:311](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L311): `ChatService.warmup`, [app/api/main.py:29](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/main.py#L29) | `test_api.py::test_chat_endpoint_lifecycle` | **100% PASS** |
-| **REQ-21** | Giao diện Web SPA tích hợp Vector SVG & FontAwesome | `frontend` | [frontend/src/App.jsx](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/App.jsx): `PostalActionCard`, `FontAwesomeIcon`, Lucide Icons | `npm run build` compiled 1595 modules (0 errors) | **100% PASS** |
-| **REQ-22** | Chuẩn hóa Công cụ Bưu chính qua Máy chủ FastMCP Server | `app/mcp` | [app/mcp/server.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/server.py): `FastMCP`, [app/mcp/tools.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/tools.py) | `test_modular_agents.py::test_fastmcp_server_tools_and_resources` | **100% PASS** |
-| **REQ-23** | Giao thức Tác tử A2A Protocol & Thẻ Định danh Agent Card | `app/core` | [agent_card.json](file:///c:/Users/admin/Downloads/vnpost_deepagent/agent_card.json), [app/core/a2a_client.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/a2a_client.py) | `test_modular_agents.py::test_agent_card_json_valid`, `test_modular_agents.py::test_healthz_and_agent_card_routes` | **100% PASS** |
-| **REQ-24** | Kiến trúc Modular Subagents & Benchmark Evaluation Runner | `app/agents` | [app/agents/subagents/](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/subagents/), [app/agents/eval_runner.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/eval_runner.py) | `test_modular_agents.py::test_subagents_registry_complete`, `test_modular_agents.py::test_subagent_evaluation_benchmarks` | **100% PASS** |
-| **REQ-25** | Lưu trữ Bền vững PostgreSQL & Advisory Locks phân tán | `app/core` | [app/core/postgres.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/postgres.py): `persist_draft_booking_to_postgres`, `get_postgres_checkpointer`, `PostgresChatStore` | `test_postgres.py` (9 tests passed 100%) | **100% PASS** |
-| **REQ-26** | Chốt chặn Bảo mật Đa phiên Phone Identity Matching | `app/agents` | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): Phone verification on cancellation | `test_action_agents.py::test_booking_confirm_and_cancel_flow` | **100% PASS** |
-| **REQ-27** | Lọc Ngữ cảnh Thẻ Vận đơn & Blacklist Mã Giả lập Minh họa | `frontend` | [frontend/src/App.jsx](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/App.jsx): `isDummyTrackingCode`, `isExplanationOrTutorial` | `npm run build` compiled 1595 modules (0 errors) | **100% PASS** |
-| **REQ-28** | Phòng chống Vòng lặp Giọng nói & Tự động Thực thi (Voice Readback Flow) | `app/service`, `app/router` | [app/service.py:108-160](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L108-L160): `_open_flow`, `_SLOT_PROMPT`, `dispatch_action` | `test_multiturn_flow.py::test_voice_readback_slot_prompt_matching`, `test_multiturn_flow.py::test_voice_readback_full_turn_calls_track_item` | **100% PASS** |
-| **REQ-29** | Bộ đệm Token Kép An toàn & Leo thang Không Rò rỉ Marker (`SafeStreamBuffer`) | `app/service` | [app/service.py:27-56](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L27-L56): `SafeStreamBuffer`, `[[NEED_AGENT]]` isolation | `test_multiturn_flow.py::test_need_agent_not_leaked` | **100% PASS** |
-| **REQ-30** | Bền vững Schema Định danh Phiên & Phòng vệ Lỗi HTTP 422 | `app/api`, `frontend` | [app/api/schemas.py:92-108](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/schemas.py#L92-L108): `clean_session_id`, [frontend/src/api.js](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/api.js) | `test_multiturn_flow.py::test_rest_confirm_saves_turn_visible_to_next_chat` | **100% PASS** |
+|      Mã YC      | Yêu cầu Kỹ thuật Doanh nghiệp                                                                      | Phân hệ Kiến trúc           | File Mã nguồn Triển khai & Ký hiệu Lõi (Symbol)                                                                                                                                                                        | Test Cases Xác thực Thực tế (`tests/`)                                                                                                                                                                     | Trạng thái Thẩm định |
+| :--------------: | :------------------------------------------------------------------------------------------------------ | :------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-----------------------: |
+| **REQ-01** | Khung tác tử Deep Agent phân cấp (Supervisor-Worker)                                                | `app/agents`                  | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `AgentHarness`, `create_deep_agent`, `vnpost-supervisor`                                                    | `test_agents.py::test_harness_graph_runs_supervisor`, `test_agents.py::test_harness_action_subagents_registered`                                                                                             |    **100% PASS**    |
+| **REQ-02** | 7 Sub-agent chuyên biệt chạy chế độ cô lập (`isolated`/`fork`)                              | `app/agents`                  | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `_tracked_agent`, `SubagentProxy`, `roles`, `descriptions`                                                | `test_agents.py::test_subagent_budget_enforced`, `test_agents.py::test_sanitized_errors`                                                                                                                     |    **100% PASS**    |
+| **REQ-03** | Khởi chạy Sub-agent song song có kiểm soát đồng thời                                            | `app/agents`                  | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `parallel_tasks`, `asyncio.gather`, `run.slots`                                                             | `test_agents.py::test_parallel_tasks_tool`, `test_agents.py::test_parallel_tasks_handles_agent_failures`                                                                                                     |    **100% PASS**    |
+| **REQ-04** | Lưu trữ phiên bền vững đa lượt qua PostgreSQL Checkpointer (kèm SQLite fallback cho unit test) | `app/core`                    | [app/core/postgres.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/postgres.py), [app/core/checkpointer.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/checkpointer.py)                         | `test_postgres.py::test_postgres_lazy_checkpointer_instantiation`, `test_checkpointer.py::test_sqlite_checkpointer_roundtrip`                                                                                |    **100% PASS**    |
+| **REQ-05** | Giảm tải ngữ cảnh RAG qua File ảo (`StateBackend`)                                               | `app/agents`                  | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `_load_enterprise_skills`, `/evidence/prefetched_sources.json`                                                | `test_context_offloading_and_streaming_tts.py::test_context_offloading_evidence_file`                                                                                                                          |    **100% PASS**    |
+| **REQ-06** | Lõi Hybrid RAG (Docx Table + Vector + BM25Plus + RRF + Reranker)                                       | `app/rag`                     | [app/rag/engine.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/rag/engine.py): `KnowledgeBase`, `SentenceSplitter`, `BM25Plus`, `filter_relevant_hits`                                                     | `test_rag.py::test_docx_preserves_tables_and_locations`, `test_rag.py::test_reranker_reorders_only_the_hybrid_candidate_pool` (21 tests)                                                                     |    **100% PASS**    |
+| **REQ-07** | Đường tắt cục bộ Tầng 0 không gọi LLM (< 1ms)                                                  | `app/router`                  | [app/router/fastpath.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/router/fastpath.py): `local_answer`, `try_arithmetic`, `app/agents/calculator.py:safe_calculate`                                         | `test_fastpath.py::test_calc`, `test_fastpath.py::test_not_calc`, `test_fastpath.py::test_chitchat` (36 tests)                                                                                             |    **100% PASS**    |
+| **REQ-08** | Bộ định tuyến thích ứng 9 luật ưu tiên Zero-LLM (< 5ms)                                        | `app/router`                  | [app/router/classifier.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/router/classifier.py): `rule_based_decision`, `classify_query_adaptive`                                                                  | `test_router.py::test_router_classification_heuristics`, `test_router.py::test_router_temporal_calculation` (11 tests)                                                                                       |    **100% PASS**    |
+| **REQ-09** | Fast RAG Pipeline 1 bước kèm Cổng nguồn Source Gate                                                | `app/rag`                     | [app/rag/fast_rag.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/rag/fast_rag.py): `FastRAGExecutor.prepare`, `execute`, `stream`                                                                            | `test_router.py::test_fast_rag_execution_in_service`, `test_fast_rag_edge_cases.py` (3 tests)                                                                                                                |    **100% PASS**    |
+| **REQ-10** | Quy trình Tạo đơn hàng 2 pha (HITL Booking) chuẩn 6000                                            | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `create_draft_booking`, `confirm_booking`                                                                 | `test_action_agents.py::test_booking_bulky_calculation_and_draft`, `test_multiturn_flow.py::test_booking_multiturn_flow`                                                                                     |    **100% PASS**    |
+| **REQ-11** | Chốt chặn bảo vệ HITL Pure Confirmation & Ngăn chặn lộ draft cũ                                 | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `_is_pure_confirmation`, `_FILLER_RE`, `not_latest_draft` guard                                         | `test_multiturn_flow.py::test_confirm_keywords_and_hitl_gate`, `test_multiturn_flow.py::test_confirm_with_data_is_blocked`, `test_multiturn_flow.py::test_two_drafts_old_card_blocked_by_not_latest_draft` |    **100% PASS**    |
+| **REQ-12** | Quy trình Hủy đơn hàng bưu gửi (Đơn nháp & Đơn đã tạo)                                   | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `cancel_draft_booking`, `cancel_booking`                                                                  | `test_action_agents.py::test_cancel_booking_confirmed_order`, `test_action_agents.py::test_cancel_draft_booking_auto_detect_latest`                                                                          |    **100% PASS**    |
+| **REQ-13** | Quy trình Khiếu nại bưu phẩm, thời hiệu 6/12 tháng & Hủy khiếu nại                           | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `create_draft_complaint`, `confirm_complaint`, `cancel_complaint`                                       | `test_action_agents.py::test_complaint_statute_of_limitations_and_draft`, `test_multiturn_flow.py::test_complaint_multiturn_flow`                                                                            |    **100% PASS**    |
+| **REQ-14** | Tra cứu danh sách đơn hàng & khiếu nại trong phiên                                              | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): `list_my_orders`, `get_session_drafts`                                                                    | `test_action_agents.py::test_list_my_orders_summary`, `test_action_agents.py::test_session_isolation_for_drafts`                                                                                             |    **100% PASS**    |
+| **REQ-15** | Định vị bưu cục gần nhất theo tọa độ GPS và link Maps                                        | `app/domain`                  | [app/domain/postal_services.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/domain/postal_services.py): `find_nearest_post_offices`                                                                               | `test_action_agents.py::test_find_nearest_post_office_gps`, `test_action_agents.py::test_find_nearest_post_office_invalid_coords`                                                                            |    **100% PASS**    |
+| **REQ-16** | Kiểm duyệt trích dẫn nguồn cấp Claim & Xác thực Grounding `computed`                          | `app/agents`                  | [app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py): `validate_answer`, `tokens`, `computed_agents` check                                                        | `test_agents.py::test_claim_level_citation_scrubbing`, `test_multiturn_flow.py::test_computed_not_from_code_pattern`                                                                                         |    **100% PASS**    |
+| **REQ-17** | Phòng vệ tấn công SSRF trên URL và S3 Presigned URL                                               | `app/api`                     | [app/api/schemas.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/schemas.py): `_validate_safe_url`, `_is_private_ip`                                                                                        | `test_schemas_ssrf.py` (15 tests), `test_s3_ingest.py` (5 tests)                                                                                                                                             |    **100% PASS**    |
+| **REQ-18** | Tích hợp Giọng nói ZeroTTS (WAV & Chunked Stream) & Chuẩn hóa Ngữ âm                            | `app/tts`                     | [app/tts/service.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/tts/service.py): `ZeroTTS`, `spoken_text`, `truncate_for_speech`                                                                             | `test_tts.py` (12 tests), `test_multiturn_flow.py` (18 tests: spoken text, draft codes, signals)                                                                                                             |    **100% PASS**    |
+| **REQ-19** | Nhận diện giọng nói tiếng Việt STT qua Micro & Production Guard                                   | `app/tts`                     | [app/tts/stt.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/tts/stt.py): `SpeechTranscriber.transcribe`, `settings.is_production` check                                                                        | `test_stt.py` (3 tests), `test_multiturn_flow.py::test_stt_production_no_simulated`                                                                                                                          |    **100% PASS**    |
+| **REQ-20** | Khởi động ấm hệ thống triệt tiêu Cold-Start (Warmup)                                            | `app/service`                 | [app/service.py:311](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L311): `ChatService.warmup`, [app/api/main.py:29](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/main.py#L29)               | `test_api.py::test_chat_endpoint_lifecycle`                                                                                                                                                                    |    **100% PASS**    |
+| **REQ-21** | Giao diện Web SPA tích hợp Vector SVG & FontAwesome                                                  | `frontend`                    | [frontend/src/App.jsx](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/App.jsx): `PostalActionCard`, `FontAwesomeIcon`, Lucide Icons                                                                       | `npm run build` compiled 1595 modules (0 errors)                                                                                                                                                               |    **100% PASS**    |
+| **REQ-22** | Chuẩn hóa Công cụ Bưu chính qua Máy chủ FastMCP Server                                          | `app/mcp`                     | [app/mcp/server.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/server.py): `FastMCP`, [app/mcp/tools.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/tools.py)                                  | `test_modular_agents.py::test_fastmcp_server_tools_and_resources`                                                                                                                                              |    **100% PASS**    |
+| **REQ-23** | Giao thức Tác tử A2A Protocol & Thẻ Định danh Agent Card                                          | `app/core`                    | [agent_card.json](file:///c:/Users/admin/Downloads/vnpost_deepagent/agent_card.json), [app/core/a2a_client.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/a2a_client.py)                                       | `test_modular_agents.py::test_agent_card_json_valid`, `test_modular_agents.py::test_healthz_and_agent_card_routes`                                                                                           |    **100% PASS**    |
+| **REQ-24** | Kiến trúc Modular Subagents & Benchmark Evaluation Runner                                             | `app/agents`                  | [app/agents/subagents/](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/subagents/), [app/agents/eval_runner.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/eval_runner.py)                     | `test_modular_agents.py::test_subagents_registry_complete`, `test_modular_agents.py::test_subagent_evaluation_benchmarks`                                                                                    |    **100% PASS**    |
+| **REQ-25** | Lưu trữ Bền vững PostgreSQL & Advisory Locks phân tán                                             | `app/core`                    | [app/core/postgres.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/postgres.py): `persist_draft_booking_to_postgres`, `get_postgres_checkpointer`, `PostgresChatStore`                                   | `test_postgres.py` (9 tests passed 100%)                                                                                                                                                                       |    **100% PASS**    |
+| **REQ-26** | Chốt chặn Bảo mật Đa phiên Phone Identity Matching                                                | `app/agents`                  | [app/agents/postal_actions.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/postal_actions.py): Phone verification on cancellation                                                                            | `test_action_agents.py::test_booking_confirm_and_cancel_flow`                                                                                                                                                  |    **100% PASS**    |
+| **REQ-27** | Lọc Ngữ cảnh Thẻ Vận đơn & Blacklist Mã Giả lập Minh họa                                     | `frontend`                    | [frontend/src/App.jsx](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/App.jsx): `isDummyTrackingCode`, `isExplanationOrTutorial`                                                                          | `npm run build` compiled 1595 modules (0 errors)                                                                                                                                                               |    **100% PASS**    |
+| **REQ-28** | Phòng chống Vòng lặp Giọng nói & Tự động Thực thi (Voice Readback Flow)                       | `app/service`, `app/router` | [app/service.py:108-160](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L108-L160): `_open_flow`, `_SLOT_PROMPT`, `dispatch_action`                                                                   | `test_multiturn_flow.py::test_voice_readback_slot_prompt_matching`, `test_multiturn_flow.py::test_voice_readback_full_turn_calls_track_item`                                                                 |    **100% PASS**    |
+| **REQ-29** | Bộ đệm Token Kép An toàn & Leo thang Không Rò rỉ Marker (`SafeStreamBuffer`)                  | `app/service`                 | [app/service.py:27-56](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/service.py#L27-L56): `SafeStreamBuffer`, `[[NEED_AGENT]]` isolation                                                                          | `test_multiturn_flow.py::test_need_agent_not_leaked`                                                                                                                                                           |    **100% PASS**    |
+| **REQ-30** | Bền vững Schema Định danh Phiên & Phòng vệ Lỗi HTTP 422                                         | `app/api`, `frontend`       | [app/api/schemas.py:92-108](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/schemas.py#L92-L108): `clean_session_id`, [frontend/src/api.js](file:///c:/Users/admin/Downloads/vnpost_deepagent/frontend/src/api.js) | `test_multiturn_flow.py::test_rest_confirm_saves_turn_visible_to_next_chat`                                                                                                                                    |    **100% PASS**    |
 
 ---
 
@@ -948,6 +972,7 @@ gantt
 ```
 
 ### Chi tiết mục tiêu từng giai đoạn:
+
 1. **Giai đoạn 1 (Tuần 1 - Tuần 4): Chuẩn hóa Trạng thái & Cơ sở Dữ liệu PostgreSQL [ĐÃ HOÀN THÀNH 100% VƯỢT TIẾN ĐỘ]**
    - **Hiện trạng:** Đã hoàn thành 100% trên thực tế codebase. Toàn bộ bản nháp đơn hàng, khiếu nại, phiên chat, LangGraph checkpoints và 1.431 embedding vectors đã được lưu trực tiếp trên PostgreSQL 16. Thư mục `data/` đã xóa sạch toàn bộ các tệp SQLite.
    - **Nhiệm vụ đã hoàn tất:**
@@ -981,19 +1006,23 @@ gantt
 Để đảm bảo quá trình chuyển đổi từ giai đoạn khảo sát sang giai đoạn triển khai code đạt hiệu quả cao nhất và không phá vỡ bất kỳ quy tắc nghiệp vụ nào của VNPost, kiến trúc sư trưởng đề xuất danh mục các câu hỏi kỹ thuật cần Lãnh đạo / Product Owner xác nhận:
 
 ### 1. Về Hạ tầng Cơ sở Dữ liệu PostgreSQL
-- [x] **Định hướng CSDL:** Đã chốt phương án **sử dụng PostgreSQL độc quyền** làm cơ sở dữ liệu quan hệ, transactional store và checkpointer; **loại bỏ Redis** để tối giản hạ tầng và đảm bảo tính toàn vẹn ACID.
-- [x] **Môi trường PostgreSQL:** Đã đóng gói sẵn dịch vụ PostgreSQL container trong [compose.yaml](file:///c:/Users/admin/Downloads/vnpost_deepagent/compose.yaml), hỗ trợ nạp cấu hình `POSTGRES_URL` linh hoạt qua `.env` cho cả môi trường container nội bộ và hạ tầng CSDL sẵn có của VNPost.
+
+- [X] **Định hướng CSDL:** Đã chốt phương án **sử dụng PostgreSQL độc quyền** làm cơ sở dữ liệu quan hệ, transactional store và checkpointer; **loại bỏ Redis** để tối giản hạ tầng và đảm bảo tính toàn vẹn ACID.
+- [X] **Môi trường PostgreSQL:** Đã đóng gói sẵn dịch vụ PostgreSQL container trong [compose.yaml](file:///c:/Users/admin/Downloads/vnpost_deepagent/compose.yaml), hỗ trợ nạp cấu hình `POSTGRES_URL` linh hoạt qua `.env` cho cả môi trường container nội bộ và hạ tầng CSDL sẵn có của VNPost.
 - [ ] **Chính sách lưu vết Checkpointer:** Lịch sử chi tiết từng bước suy luận của Agent trong bảng Checkpoints cần lưu trữ trong bao lâu (ví dụ: 30 ngày, 90 ngày hay 1 năm) trước khi tự động dọn dẹp (Data Retention Policy)?
 
 ### 2. Về Kênh Tích hợp Hệ thống Lõi Nghiệp vụ (BCCP & CRM)
+
 - [ ] **Môi trường Sandbox BCCP:** Ban CNTT có thể cung cấp tài liệu đặc tả OpenAPI/Swagger và tài khoản Sandbox của hệ thống phần mềm BCCP để thử nghiệm phát hành mã vận đơn thật hay không?
 - [ ] **Quy trình Xác thực Khách hàng:** Khi khách hàng tạo đơn hàng hoặc nộp khiếu nại qua Chatbot, hệ thống sẽ xác thực số điện thoại qua mã OTP SMS hay người dùng phải đăng nhập tài khoản PostID (VNPost ID)?
 
 ### 3. Về Hạ tầng AI & Mô hình Ngôn ngữ On-Premise
+
 - [ ] **Định hướng Mô hình:** Tổng công ty chấp thuận phương án tiếp tục sử dụng Google Gemini API (qua thỏa thuận bảo mật dữ liệu doanh nghiệp) trong giai đoạn tiếp theo, hay yêu cầu bắt buộc chuyển đổi 100% sang cụm máy chủ vLLM On-Premise chạy mô hình mã nguồn mở đặt tại Data Center của VNPost?
 - [ ] **Máy chủ ZeroTTS:** Endpoint máy chủ ZeroTTS hiện tại đã sẵn sàng chịu tải cho giai đoạn Pilot mở rộng chưa, hay cần cấp phát thêm tài nguyên phần cứng để tăng số lượng worker tổng hợp giọng nói?
 
 ### 4. Về Giao diện Người dùng & Kênh Triển khai
+
 - [ ] **Kênh Tích hợp (Channel):** Ngoài giao diện Web SPA hiện có, Mipo có cần tích hợp thêm vào ứng dụng di động My Vietnam Post (qua React Native / Webview) hoặc Zalo Mini App của Bưu điện Việt Nam hay không?
 
 ---
@@ -1005,7 +1034,9 @@ gantt
 ## 8.1 Khảo sát và Thẩm định Mẫu Dự án `agent.template` (hello-goodbye-agent)
 
 ### 1. Hiện trạng và Tính độc lập của Thư mục `agent.template`
+
 Qua rà soát toàn bộ cấu trúc không gian làm việc và đồ thị phụ thuộc mã nguồn, thư mục `agent.template/` (cụ thể là dự án con [agent.template/hello-goodbye-agent/](file:///c:/Users/admin/Downloads/vnpost_deepagent/agent.template/hello-goodbye-agent/)) là một **mẫu dự án tham khảo độc lập hoàn toàn (Standalone Reference Template)**:
+
 - **Tình trạng tích hợp:** Hiện tại, **codebase chính của Mipo (`app/`) hoàn toàn KHÔNG sử dụng, không import và không phụ thuộc vào `agent.template`**.
 - **Môi trường & Runtime:** `agent.template/hello-goodbye-agent/pyproject.toml` khai báo yêu cầu Python `>=3.13`, trong khi hệ thống Mipo VNPost chính đang chạy trên môi trường chuẩn doanh nghiệp Python `3.11.9` (ghim trong [Dockerfile](file:///c:/Users/admin/Downloads/vnpost_deepagent/Dockerfile) và [pyproject.toml](file:///c:/Users/admin/Downloads/vnpost_deepagent/pyproject.toml)).
 - **Mục đích của Template:** Đây là một mẫu khung vi dịch vụ (Microservice Agent Skeleton) trình diễn cách xây dựng một Agent chuẩn công nghiệp giao tiếp qua:
@@ -1018,7 +1049,9 @@ Qua rà soát toàn bộ cấu trúc không gian làm việc và đồ thị ph�
 ## 8.2 Định danh Khung tác tử Hiện tại của Mipo và So sánh Kiến trúc Chuyên sâu
 
 ### 1. Hệ thống Mipo đang sử dụng Agent gì?
+
 Hệ thống Mipo VNPost hiện tại được xây dựng trên nền tảng **LangChain Deep Agents (`deepagents==0.7.24`)** kết hợp với **LangGraph (`StateGraph`)** và **LlamaIndex (`0.14.25`)**:
+
 - **Cơ chế điều phối:** Mô hình phân cấp 2 tầng (Hierarchical Multi-Agent Supervisor). Bộ điều phối trung tâm `vnpost-supervisor` ([app/agents/orchestrator.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py)) trực tiếp quản lý và ủy quyền tác vụ cho 7 Sub-agent chuyên trách:
   1. `rag-agent`: Truy vấn tri thức bưu chính qua LlamaIndex và Qdrant Vector Engine.
   2. `analyst-agent`: Tính toán cước phí và khối lượng quy đổi qua AST-safe math sandbox.
@@ -1031,35 +1064,36 @@ Hệ thống Mipo VNPost hiện tại được xây dựng trên nền tảng **
 
 ### 2. Bảng Đối chiếu Kiến trúc: Mipo Hiện tại vs `agent.template`
 
-| Tiêu chí Kiến trúc | Mipo VNPost Deep Agent (Hiện tại) | Mẫu Tham khảo `agent.template` | Nhận xét Định hướng Nâng cấp |
-| :--- | :--- | :--- | :--- |
-| **Framework Tác tử Lõi** | `deepagents==0.7.24` + `langchain` + `langgraph` | OpenAI Client trực tiếp + Tự xây dựng ReAct loop (`agent/agent.py`) | Mipo sở hữu đồ thị trạng thái phức tạp và khả năng lập kế hoạch sâu hơn |
-| **Mô hình Tác tử** | Đa tác tử phân cấp (Supervisor + 7 Sub-agents) | Tác tử đơn (Single Agent) với khả năng gọi Remote Agent | Mipo có thể tích hợp chuẩn A2A để trở thành Supervisor của các Remote Agent |
-| **Cơ chế Gọi Công cụ (Tools)** | Python Callables đăng ký trực tiếp vào LangChain/LangGraph | Chuẩn **Model Context Protocol (MCP)** qua Stdio subprocess | Cần chuẩn hóa công cụ Mipo thành MCP Server để tái sử dụng toàn diện |
-| **Giao thức Mạng Tác tử** | Internal In-Process Invocations (`StateBackend`) | **A2A Protocol** (HTTP `/a2a` + `agent_card.json`) | Cực kỳ giá trị: Mipo nên xuất bản `/a2a` để tích hợp vào mạng lưới liên tác tử |
-| **Quản trị Phiên & Trạng thái** | Checkpointer bền vững (SQLite -> PostgreSQL Pool) | Memory tạm thời / Stateless mỗi HTTP Request | Mipo vượt trội về khả năng khôi phục phiên (Time-travel & State persistence) |
-| **Phê duyệt Con người (HITL)** | Two-Phase Commit (`draft_id` + `confirm` / `cancel`) | Không có cơ chế HITL | Mipo an toàn tuyệt đối cho các tác vụ giao dịch tài chính & bưu gửi |
-| **Đa phương tiện (Multimodal)** | STT (Whisper/WebSpeech) + TTS Streaming (ZeroTTS) | Chỉ xử lý Văn bản thuần túy (Text-only) | Mipo cung cấp trải nghiệm trợ lý giọng nói toàn diện |
+| Tiêu chí Kiến trúc                     | Mipo VNPost Deep Agent (Hiện tại)                              | Mẫu Tham khảo `agent.template`                                         | Nhận xét Định hướng Nâng cấp                                                               |
+| :----------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| **Framework Tác tử Lõi**          | `deepagents==0.7.24` + `langchain` + `langgraph`           | OpenAI Client trực tiếp + Tự xây dựng ReAct loop (`agent/agent.py`) | Mipo sở hữu đồ thị trạng thái phức tạp và khả năng lập kế hoạch sâu hơn           |
+| **Mô hình Tác tử**               | Đa tác tử phân cấp (Supervisor + 7 Sub-agents)              | Tác tử đơn (Single Agent) với khả năng gọi Remote Agent            | Mipo có thể tích hợp chuẩn A2A để trở thành Supervisor của các Remote Agent             |
+| **Cơ chế Gọi Công cụ (Tools)**  | Python Callables đăng ký trực tiếp vào LangChain/LangGraph | Chuẩn **Model Context Protocol (MCP)** qua Stdio subprocess         | Cần chuẩn hóa công cụ Mipo thành MCP Server để tái sử dụng toàn diện                  |
+| **Giao thức Mạng Tác tử**        | Internal In-Process Invocations (`StateBackend`)               | **A2A Protocol** (HTTP `/a2a` + `agent_card.json`)               | Cực kỳ giá trị: Mipo nên xuất bản `/a2a` để tích hợp vào mạng lưới liên tác tử |
+| **Quản trị Phiên & Trạng thái** | Checkpointer bền vững (SQLite -> PostgreSQL Pool)              | Memory tạm thời / Stateless mỗi HTTP Request                            | Mipo vượt trội về khả năng khôi phục phiên (Time-travel & State persistence)              |
+| **Phê duyệt Con người (HITL)**   | Two-Phase Commit (`draft_id` + `confirm` / `cancel`)       | Không có cơ chế HITL                                                   | Mipo an toàn tuyệt đối cho các tác vụ giao dịch tài chính & bưu gửi                    |
+| **Đa phương tiện (Multimodal)**  | STT (Whisper/WebSpeech) + TTS Streaming (ZeroTTS)                | Chỉ xử lý Văn bản thuần túy (Text-only)                             | Mipo cung cấp trải nghiệm trợ lý giọng nói toàn diện                                      |
 
 ---
 
 ## 8.3 Cơ sở Lý thuyết Toàn diện về AI Agent & Vòng lặp Nhận thức (Cognitive Loop)
 
 ### 1. Định nghĩa Chuẩn hóa về AI Agent
+
 Một **AI Agent (Tác tử Trí tuệ Nhân tạo)** không đơn thuần là một Mô hình Ngôn ngữ Lớn (LLM). LLM chỉ đóng vai trò là "Bộ não" (Brain / Reasoning Engine). Một thực thể chỉ được coi là AI Agent khi hội tụ đủ 5 thành tố kiến trúc:
 
 ```mermaid
 graph TD
     User([Người dùng / Môi trường]) -->|Đầu vào Đa phương thức| Perception[Hệ thống Tiếp nhận - Perception]
     Perception --> Brain[Bộ Não Suy luận - LLM Core]
-    
+  
     subgraph CognitiveLoop [Vòng lặp Nhận thức & Thực thi]
         Brain --> Planning[Lập kế hoạch & Phản tư - Planning & Reflection]
         Planning --> Memory[Bộ nhớ Trạng thái - Memory & State]
         Memory --> Brain
         Brain --> ToolSelection[Lựa chọn Công cụ - Action Selection]
     end
-    
+  
     ToolSelection --> Actuators[Bộ Thực thi - Tools / Actuators / MCP]
     Actuators -->|Tương tác Thế giới Thực| ExternalWorld[(Hệ thống Bưu chính BCCP / CSDL / API)]
     ExternalWorld -->|Quan sát Kết quả - Observation| Brain
@@ -1078,6 +1112,7 @@ graph TD
 5. **Bộ Thực thi Hành động (Actuators / Tools):** Khả năng tác động làm thay đổi thế giới bên ngoài (Gọi API BCCP, ghi nhận khiếu nại, tính cước phí, gửi email thông báo).
 
 ### 2. Các Mẫu Hình Thực thi Kinh điển (Execution Paradigms)
+
 - **ReAct (Reasoning + Acting):** Mô hình vòng lặp đan xen liên tục: `Thought` (Suy nghĩ) $\rightarrow$ `Action` (Hành động gọi tool) $\rightarrow$ `Observation` (Quan sát kết quả) $\rightarrow$ `Thought`... cho đến khi đạt được kết quả cuối cùng.
 - **Plan-and-Solve:** Tách biệt rõ ràng 2 giai đoạn: Giai đoạn 1 sinh ra toàn bộ danh sách các bước cần làm; Giai đoạn 2 duyệt qua từng bước để thực thi. Mô hình này giảm thiểu việc LLM bị lạc đề trong các tác vụ phức tạp.
 - **Hierarchical Supervisor-Worker (Mô hình Mipo áp dụng):** Một tác tử quản lý (Supervisor) tiếp nhận yêu cầu, phân tích thẩm quyền nghiệp vụ, ủy thác cho các Sub-agents chuyên trách, thu thập kết quả và tổng hợp câu trả lời. Giúp cô lập lỗi (Fault Isolation) và tối ưu hóa ngân sách Token.
@@ -1087,19 +1122,24 @@ graph TD
 ## 8.4 Chuyên đề SKILL: Bản chất, Cấu trúc `SKILL.md` và Cơ chế Tải động (Progressive Disclosure)
 
 ### 1. Khái niệm SKILL trong Hệ thống Agent
-Trong các hệ thống tác tử thế hệ mới, **SKILL (Kỹ năng)** là một đơn vị tri thức và chỉ dẫn quy trình nghiệp vụ chuyên biệt được module hóa. 
+
+Trong các hệ thống tác tử thế hệ mới, **SKILL (Kỹ năng)** là một đơn vị tri thức và chỉ dẫn quy trình nghiệp vụ chuyên biệt được module hóa.
+
 - **Vấn đề cốt lõi của Prompt truyền thống:** Khi hệ thống nghiệp vụ phình to (hàng trăm quy định về bồi thường, thủ tục hải quan quốc tế, quy cách đóng gói hàng cồng kềnh, quy tắc miễn giảm cước), nếu nhồi nhét tất cả vào một file `system_prompt` duy nhất, hệ thống sẽ gặp phải hiện tượng **Context Bloat (Ngộ độc ngữ cảnh)**:
   - Chi phí Token tăng đột biến trên mỗi lượt gọi.
   - LLM bị "pha loãng sự chú ý" (Attention Dilution), dẫn đến hallucination hoặc bỏ quên chỉ dẫn quan trọng.
 - **Giải pháp SKILL:** Chia nhỏ tri thức thành các tệp kỹ năng độc lập. Agent chỉ giữ danh mục tóm tắt kỹ năng (Metadata), và chỉ tải toàn bộ nội dung hướng dẫn chi tiết của kỹ năng đó vào bộ nhớ khi phát sinh nhu cầu thực tế.
 
 ### 2. Nguyên lý Tiết lộ Tăng dần (Progressive Disclosure)
+
 Nguyên lý Progressive Disclosure đảm bảo mức tiêu thụ Token ở mức tối thiểu nhưng độ chính xác nghiệp vụ đạt tối đa:
+
 1. **Mức 1 (Discovery Level):** Hệ thống chỉ nạp phần Header/Frontmatter của tất cả các Skill (tên kỹ năng và mô tả ngắn gọn ~ 20 tokens/skill).
 2. **Mức 2 (Activation Level):** Khi người dùng hỏi nghiệp vụ đặc thù (ví dụ: *"Hàng của tôi bị vỡ khi gửi đi Nhật thì bồi thường thế nào?"*), Supervisor phát hiện intent khớp với Skill `boi_thuong_quoc_te_ems` và kích hoạt nạp nội dung file `SKILL.md` đó.
 3. **Mức 3 (Execution Level):** Agent đọc toàn bộ hướng dẫn quy trình, bảng tỷ lệ bồi thường, các điều kiện miễn trừ trong `SKILL.md` để hướng dẫn khách hàng chính xác 100%. Khi hoàn thành, ngữ cảnh chi tiết có thể được giải phóng khỏi working memory.
 
 ### 3. Cấu trúc Chuẩn của một Tệp `SKILL.md`
+
 Một tệp `SKILL.md` tiêu chuẩn được đặt trong thư mục `skills/<skill-name>/SKILL.md` với định dạng Markdown kèm YAML Frontmatter:
 
 ```markdown
@@ -1143,13 +1183,16 @@ allowed_tools:
 ## 8.5 Chuyên đề PLUGIN: Mô hình Đóng gói Module & Tái sử dụng Khả năng Mở rộng
 
 ### 1. Khái niệm Plugin trong Kiến trúc Agent
+
 **Plugin (Gói phần mềm cắm mở rộng)** là một đơn vị đóng gói cao hơn Skill, đại diện cho một phân hệ chức năng hoàn chỉnh. Plugin gom cụm các thành phần liên quan chặt chẽ với nhau:
+
 - **Skills:** Hướng dẫn quy trình nghiệp vụ tương ứng (`SKILL.md`).
 - **Tools:** Các hàm thực thi mã nguồn Python hoặc liên kết MCP Server.
 - **Prompts:** Các mẫu lời nhắc (Few-shot templates, Verification prompts).
 - **Configurations:** Cấu hình tham số, quyền truy cập API và metadata.
 
 ### 2. Cấu trúc Tổ chức Thư mục Plugin Chuẩn Doanh nghiệp
+
 ```
 plugins/
 └── vnpost_logistics/
@@ -1169,6 +1212,7 @@ plugins/
 ```
 
 ### 3. Lợi ích Đột phá của Kiến trúc Plugin đối với VNPost
+
 1. **Phân tách Trách nhiệm (Separation of Concerns):** Đội ngũ Bưu chính Chuyển phát có thể phát triển và cập nhật `vnpost_logistics_plugin`, trong khi Đội ngũ Tài chính Bưu chính (Tiết kiệm Bưu điện, Chuyển tiền, Thu hộ COD) phát triển `vnpost_finance_plugin` mà không làm xung đột mã nguồn của nhau.
 2. **Bật/Tắt Động (Hot-plugging):** Cho phép bật hoặc tắt một nhóm tính năng mà không cần biên dịch lại hoặc dừng toàn bộ Agent Server.
 3. **Quản trị An toàn (Security Sandbox):** Có thể cấp quyền hạn công cụ (Tool Permissions) theo từng Plugin riêng biệt.
@@ -1178,7 +1222,9 @@ plugins/
 ## 8.6 Chuyên đề MCP (Model Context Protocol): Chuẩn Giao thức Đột phá cho Công cụ & Ngữ cảnh
 
 ### 1. Nguồn gốc và Sứ mệnh của Model Context Protocol
+
 **MCP (Model Context Protocol)** là giao thức mở tiêu chuẩn công nghiệp do **Anthropic** công bố vào tháng 11/2024 và nhanh chóng được cộng đồng AI toàn cầu (bao gồm OpenAI, Google DeepMind, Microsoft, LangChain, Cursor) đón nhận và áp dụng.
+
 - **Vấn đề "M x N":** Trước khi có MCP, nếu có $M$ Framework phát triển AI (LangChain, LlamaIndex, Deep Agents, AutoGen, CrewAI...) và $N$ nguồn dữ liệu/công cụ (PostgreSQL, Hệ thống BCCP VNPost, Google Drive, GitHub, SAP...), lập trình viên phải viết $M \times N$ bộ adapter tùy chỉnh. Khi API của một bên thay đổi, toàn bộ hệ sinh thái bị phá vỡ.
 - **Giải pháp MCP:** MCP đóng vai trò như chuẩn **USB-C dành cho AI**:
   - Nhà cung cấp công cụ/dữ liệu chỉ cần viết duy nhất **1 máy chủ MCP (MCP Server)**.
@@ -1216,7 +1262,9 @@ graph LR
 ```
 
 ### 2. Ba Trụ cột Chức năng Cốt lõi của MCP (Primitives)
+
 Giao thức MCP định nghĩa 3 loại khả năng mà một MCP Server có thể công khai cho AI Client:
+
 1. **Tools (Công cụ Thực thi):**
    - Các hàm có thể được LLM gọi để thực hiện hành động hoặc truy xuất dữ liệu động.
    - Mỗi Tool đi kèm `name`, `description` chi tiết và định dạng tham số đầu vào tuân thủ chuẩn `JSON Schema`.
@@ -1230,6 +1278,7 @@ Giao thức MCP định nghĩa 3 loại khả năng mà một MCP Server có th�
    - Cho phép người dùng hoặc Agent kích hoạt các luồng công việc phức tạp với một cú nhấp chuột (ví dụ: `prompt://tao-bien-ban-kiem-ke`).
 
 ### 3. Hai Cơ chế Truyền dẫn Kỹ thuật (MCP Transports)
+
 1. **Stdio Transport (Standard Input/Output):**
    - Giao tiếp giữa Client và Server thông qua các luồng chuẩn `stdin`/`stdout` của tiến trình con (Subprocess) chạy trên cùng hệ điều hành.
    - *Ưu điểm:* Độ trễ bằng không (Zero network latency), cực kỳ bảo mật (cô lập hoàn toàn với mạng Internet), không cần quản lý cổng mạng (Port) hay chứng chỉ SSL.
@@ -1244,11 +1293,14 @@ Giao thức MCP định nghĩa 3 loại khả năng mà một MCP Server có th�
 ## 8.7 Chuyên đề A2A Protocol: Giao thức Hợp tác & Ủy quyền Tác tử Phân tán
 
 ### 1. Bản chất và Sứ mệnh của A2A (Agent-to-Agent Protocol)
+
 Nếu như **MCP** giải quyết bài toán giao tiếp giữa **Agent $\leftrightarrow$ Công cụ/Dữ liệu**, thì **A2A Protocol (Giao thức Tác tử - tới - Tác tử)** giải quyết bài toán giao tiếp ngang hàng hoặc phân cấp giữa **Agent $\leftrightarrow$ Agent**:
+
 - Trong môi trường doanh nghiệp quy mô lớn như Tổng công ty Bưu điện Việt Nam, không thể có một "Super-Agent" duy nhất gánh vác mọi nghiệp vụ của tất cả các ban ngành. Thay vào đó, mỗi đơn vị thành viên sẽ xây dựng các Agent chuyên môn hóa: *Trợ lý Chăm sóc Khách hàng*, *Trợ lý Quản lý Xe vận tải & Điều phối*, *Trợ lý Kế toán & Đối soát COD*, *Trợ lý Khai báo Hải quan Bưu chính Quốc tế*.
 - **A2A Protocol** cung cấp bộ quy chuẩn để các Agent này có thể tự động khám phá năng lực của nhau, thương lượng quyền hạn và ủy quyền giải quyết tác vụ từ xa qua mạng Internet.
 
 ### 2. Thẻ Căn cước Kỹ thuật số của Agent: `agent_card.json`
+
 Mỗi Agent tuân thủ chuẩn A2A bắt buộc phải xuất bản một tệp định danh mang tên `agent_card.json` tại đường dẫn gốc hoặc qua endpoint khám phá. Tệp này đóng vai trò như bản lý lịch năng lực của Agent.
 
 Dưới đây là mẫu `agent_card.json` được thiết kế chuẩn hóa cho **Mipo VNPost Deep Agent**:
@@ -1299,6 +1351,7 @@ Dưới đây là mẫu `agent_card.json` được thiết kế chuẩn hóa cho
 ```
 
 ### 3. Luồng Giao tiếp Ủy quyền Tác vụ qua A2A (Sequence Diagram)
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -1308,7 +1361,7 @@ sequenceDiagram
 
     PortalAgent->>Mipo: GET /a2a/agent_card.json (Khám phá năng lực)
     Mipo-->>PortalAgent: Trả về Thẻ AgentCard (Danh mục Kỹ năng Tra cứu/Đặt đơn)
-    
+  
     Note over PortalAgent: Công dân yêu cầu: "Gửi hồ sơ đăng ký kinh doanh về tận nhà"
     PortalAgent->>Mipo: POST /a2a/task (Ủy quyền: Tạo đơn chuyển phát tài liệu hành chính)
     Mipo->>Mipo: Kích hoạt booking-agent & Tạo draft đơn hàng
@@ -1325,6 +1378,7 @@ sequenceDiagram
 Hệ thống Mipo VNPost Deep Agent đã hoàn tất chuyển đổi từ kiến trúc tác tử phân cấp nội bộ (Internal Deep Agent) lên một nền tảng mở chuẩn công nghiệp (Enterprise MCP & A2A Platform). Toàn bộ 4 trụ cột công nghệ đã được hiện thực hóa và kiểm chứng thành công trong mã nguồn:
 
 ### 1. Đóng gói Bộ Công cụ Nghiệp vụ thành VNPost FastMCP Server (ĐÃ TRIỂN KHAI HOÀN TẤT)
+
 - **Vị trí mã nguồn:** [app/mcp/server.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/server.py), [app/mcp/tools.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/tools.py), [app/mcp/__main__.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/__main__.py).
 - **Thư viện áp dụng:** Sử dụng thư viện chính thức `mcp[cli]>=1.19.0`.
 - **Khả năng thực thi:**
@@ -1335,11 +1389,13 @@ Hệ thống Mipo VNPost Deep Agent đã hoàn tất chuyển đổi từ kiến
   - Được kiểm chứng tự động qua `test_modular_agents.py::test_fastmcp_server_tools_and_resources`.
 
 ### 2. Trang bị Khả năng MCP Client cho Bộ điều phối Supervisor (ĐÃ TRIỂN KHAI HOÀN TẤT)
+
 - **Vị trí mã nguồn:** [app/mcp/clients.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/mcp/clients.py).
-- **Cơ chế thực thi:** 
+- **Cơ chế thực thi:**
   Cung cấp hàm `load_external_mcp_tools(server_script_path)` sử dụng `ClientSession` và `stdio_client` để kết nối và tự động chuyển đổi danh mục công cụ MCP thành `StructuredTool` của LangChain, nạp trực tiếp vào đồ thị `AgentHarness`.
 
 ### 3. Hiện thực hóa Hệ thống Enterprise SKILL Tải động trên `StateBackend` (ĐÃ TRIỂN KHAI HOÀN TẤT)
+
 - **Vị trí mã nguồn:** Thư mục [skills/](file:///c:/Users/admin/Downloads/vnpost_deepagent/skills/) tại gốc dự án và [app/agents/orchestrator.py:41-54](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/agents/orchestrator.py#L41-L54).
 - **Danh mục 5 Bộ Kỹ năng Chuẩn hóa:**
   1. `skills/boi-thuong-khieu-nai/SKILL.md`: Quy trình khiếu nại, thời hiệu 6/12 tháng, SLA 20/30 ngày và hạn mức bồi thường.
@@ -1350,6 +1406,7 @@ Hệ thống Mipo VNPost Deep Agent đã hoàn tất chuyển đổi từ kiến
 - **Cơ chế nạp file ảo:** Toàn bộ nội dung kỹ năng được nạp tự động vào `StateBackend` tại đường dẫn `/skills/` phục vụ đọc nội dung chi tiết theo cơ chế Progressive Disclosure. Được kiểm chứng qua `test_modular_agents.py::test_enterprise_skills_loading`.
 
 ### 4. Mở Endpoint A2A, Xuất bản `agent_card.json` và Tích hợp Protobuf Client (ĐÃ TRIỂN KHAI HOÀN TẤT)
+
 - **Vị trí mã nguồn:** [agent_card.json](file:///c:/Users/admin/Downloads/vnpost_deepagent/agent_card.json), [app/core/a2a_client.py](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/core/a2a_client.py), [app/api/main.py:415-440](file:///c:/Users/admin/Downloads/vnpost_deepagent/app/api/main.py#L415-L440).
 - **Thực thi giao thức A2A:**
   - Xuất bản thẻ định danh số [agent_card.json](file:///c:/Users/admin/Downloads/vnpost_deepagent/agent_card.json) tại thư mục gốc và qua endpoint `GET /api/v1/a2a/agent_card.json`.
@@ -1358,6 +1415,7 @@ Hệ thống Mipo VNPost Deep Agent đã hoàn tất chuyển đổi từ kiến
   - Được kiểm chứng qua `test_modular_agents.py::test_agent_card_json_valid` và `test_healthz_and_agent_card_routes`.
 
 ### 5. Đóng gói Triển khai Kubernetes Doanh nghiệp (K8s Ready)
+
 - **Vị trí mã nguồn:** Thư mục [k8s/base/](file:///c:/Users/admin/Downloads/vnpost_deepagent/k8s/base/).
 - **Manifests:** Cung cấp đầy đủ `deployment.yaml`, `service.yaml`, `ingress.yaml`, `hpa.yaml`, `configmap.yaml` và `kustomization.yaml`. Đã cấu hình Liveness/Readiness probe trỏ vào `/healthz` và kiểm thử hợp lệ trong `test_modular_agents.py::test_k8s_manifests_exist_and_valid`.
 
@@ -1370,4 +1428,5 @@ Hệ thống Mipo VNPost Deep Agent đã hoàn tất chuyển đổi từ kiến
 3. **Về Năng lực Doanh nghiệp:** Với việc tích hợp hoàn tất **PostgreSQL Checkpointer**, **Phone Identity Matching**, **FastMCP Tool Server**, **A2A Protocol**, **100% Lưu trữ Doanh nghiệp PostgreSQL (loại bỏ hoàn toàn SQLite trong `data/`)**, **Chốt chặn HITL Pure Confirmation Gate & Chống lộ draft cũ (`not_latest_draft`)**, **Phòng chống Vòng lặp Giọng nói Hai chiều (Voice Readback Prevention)**, **Bộ đệm Token Kép An toàn (`SafeStreamBuffer` chống rò rỉ cờ `[[NEED_AGENT]]`)**, **Chốt chặn STT Production Guard**, **Chuẩn hóa Ngữ âm Phát âm Số điện thoại & Mã UPU**, và **Bộ Kiểm thử Tự động 245/245 Tests Passed (100% Pass Rate trên 28 files)**, VNPost Mipo đã chính thức trở thành **Hạ tầng Tác tử Bưu chính Trung tâm (National Postal AI Hub)** chuẩn công nghiệp, sẵn sàng triển khai quy mô lớn phục vụ hàng triệu khách hàng toàn quốc.
 
 ---
+
 *Báo cáo được hoàn thành bởi Senior Software Architect & AI Engineer. Đã triển khai hoàn tất tích hợp PostgreSQL Checkpointer, Modular Subagents, FastMCP Server, A2A Protocol, 100% PostgreSQL Storage, HITL Pure Confirmation Gate, Voice Multi-Turn Flow và kiểm chứng 100% trên toàn bộ codebase `vnpost_deepagent` (245/245 tests pass).*
