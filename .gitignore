@@ -1,38 +1,41 @@
-# Secrets and local runtime data
-.env
-.venv/
-data/
-data-live/
+# Python bytecode & packaging
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Test, lint & typecheck caches
 .pytest_cache/
 .ruff_cache/
-*.egg-info/
-frontend/node_modules/
-frontend/dist/
-test-results/
+.mypy_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local databases & logs
+*.db
+*.sqlite
+*.sqlite3
 *.log
-*.tmp
 
-# Generated datasets, reports, and local API clients
-datasets/
-evaluation/
-reports/*
-!reports/*.json
-!reports/README.md
-postman/
-scripts/compare_architectures.py
-scripts/finalize_understand_graph.py
-scripts/generate_understand_batches.py
-
-# Local reference docs and workspace metadata
-Hướng dẫn cài đặt và chạy*.md
-Mipo*.md
-!Mipo báo cáo kỹ thuật Deep Agent, RAG LlamaIndex và TTS.md
-agent.template
-agent.template/
-.postman/
-reference/
-.agents/
-.ua/
-.understand-anything/
+# IDE, OS & temporary lock files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+~$*
