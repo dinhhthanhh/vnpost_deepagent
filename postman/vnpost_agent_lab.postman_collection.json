@@ -1,0 +1,232 @@
+{
+  "info": {
+    "name": "VNPost Agent Lab — LangChain Postman Trace API",
+    "_postman_id": "8c5d9f41-7e12-4a20-9b18-1c2d3e4f5a6b",
+    "description": "Bộ kịch bản kiểm thử trợ lý thời tiết VNPost trên Postman kèm nhật ký từng bước gọi mô hình, công cụ và thời gian thực thi.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "user_id",
+      "value": "vnpost_demo_user"
+    },
+    {
+      "key": "thread_id",
+      "value": "session-postman-01"
+    },
+    {
+      "key": "hitl_thread_id",
+      "value": "session-hitl-01"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/health",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "health"
+          ]
+        },
+        "description": "Kiểm tra trạng thái sẵn sàng của dịch vụ."
+      }
+    },
+    {
+      "name": "1. Chat — Gọi song song 2 công cụ + Xem Trace Log",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": \"Chất lượng không khí và thời tiết Đà Nẵng hôm nay thế nào? Có nên chạy bộ ngoài trời không?\",\n  \"thread_id\": \"{{thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat"
+          ]
+        },
+        "description": "Kiểm tra luồng gọi song song thời tiết và chất lượng không khí, quan sát dữ liệu từng công cụ trả về và thời gian xử lý."
+      }
+    },
+    {
+      "name": "2. Chat — Bộ nhớ ngắn hạn theo phiên",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": \"Thế độ ẩm và tốc độ gió hiện tại ở đó là bao nhiêu?\",\n  \"thread_id\": \"{{thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat"
+          ]
+        },
+        "description": "Hỏi tiếp không nhắc lại tên thành phố để kiểm tra ghi nhớ ngữ cảnh trong cùng một phiên."
+      }
+    },
+    {
+      "name": "3a. Chat — Tạm dừng chờ phê duyệt lưu thành phố mặc định",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": \"Hãy lưu Hà Nội làm thành phố mặc định của tôi.\",\n  \"thread_id\": \"{{hitl_thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat"
+          ]
+        },
+        "description": "Kiểm tra cơ chế tạm dừng trước thao tác ghi dữ liệu để chờ người dùng xác nhận."
+      }
+    },
+    {
+      "name": "3b. Chat — Phê duyệt cho phép lưu thành phố mặc định",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"thread_id\": \"{{hitl_thread_id}}\",\n  \"user_id\": \"{{user_id}}\",\n  \"approved\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat/approve",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat",
+            "approve"
+          ]
+        },
+        "description": "Gửi quyết định đồng ý để tác nhân lưu thành phố mặc định vào bộ nhớ dài hạn."
+      }
+    },
+    {
+      "name": "4. Chat — Bộ nhớ dài hạn xuyên phiên theo người dùng",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": \"Thời tiết hôm nay ở thành phố mặc định của tôi thế nào?\",\n  \"thread_id\": \"session-new-thread-99\",\n  \"user_id\": \"{{user_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat"
+          ]
+        },
+        "description": "Đổi sang mã phiên mới nhưng giữ cùng người dùng để kiểm chứng đọc bộ nhớ dài hạn."
+      }
+    },
+    {
+      "name": "5. Chat — Ẩn email nhạy cảm và xử lý lỗi công cụ an toàn",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"message\": \"Email tôi là user@vnpost.vn, xem giúp thời tiết thành phố XyzKhongTonTai123\",\n  \"thread_id\": \"session-error-test\",\n  \"user_id\": \"{{user_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/chat",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "chat"
+          ]
+        },
+        "description": "Kiểm tra che địa chỉ email và ghi nhận lỗi không tìm thấy thành phố trong nhật ký thực thi."
+      }
+    }
+  ]
+}

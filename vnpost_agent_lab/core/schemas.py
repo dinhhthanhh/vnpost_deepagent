@@ -1,51 +1,37 @@
-"""Định nghĩa ngữ cảnh runtime và các Pydantic schema dùng cho tool, structured output."""
+"""Các cấu trúc dữ liệu yêu cầu và phản hồi cho dịch vụ API hội thoại."""
 
-from dataclasses import dataclass
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
-
-
-@dataclass(frozen=True)
-class UserContext:
-    """Ngữ cảnh bất biến truyền vào mỗi lượt thực thi Agent."""
-
-    user_id: str = "default_user"
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class WeatherRequest(BaseModel):
-    """Schema đầu vào cho công cụ tra cứu thời tiết."""
+class ChatRequest(BaseModel):
+    """Yêu cầu gửi câu hỏi hội thoại tới trợ lý thời tiết."""
 
-    city: str = Field(..., min_length=1, description='Tên thành phố, ví dụ "Hà Nội".')
-    forecast_days: int = Field(default=1, ge=1, le=7, description="Số ngày dự báo (từ 1 đến 7).")
+    model_config = ConfigDict(str_strip_whitespace=True)
 
-    @field_validator("city")
-    @classmethod
-    def strip_city_name(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("Tên thành phố không được để trống.")
-        return stripped
+    message: str = Field(..., min_length=1, description="Nội dung câu hỏi của người dùng.")
+    thread_id: str | None = Field(default=None, description="Mã phiên hội thoại ngắn hạn.")
+    user_id: str | None = Field(default=None, description="Mã định danh người dùng gửi yêu cầu.")
 
 
-class AirQualityRequest(BaseModel):
-    """Schema đầu vào cho công cụ tra cứu chất lượng không khí."""
+class ApprovalRequest(BaseModel):
+    """Yêu cầu xác nhận đồng ý hoặc từ chối thao tác đang tạm dừng chờ phê duyệt."""
 
-    city: str = Field(..., min_length=1, description='Tên thành phố, ví dụ "Hà Nội".')
+    model_config = ConfigDict(str_strip_whitespace=True)
 
-    @field_validator("city")
-    @classmethod
-    def strip_city_name(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("Tên thành phố không được để trống.")
-        return stripped
+    thread_id: str = Field(..., min_length=1, description="Mã phiên hội thoại đang chờ phê duyệt.")
+    user_id: str | None = Field(default=None, description="Mã định danh người dùng phê duyệt.")
+    approved: bool = Field(default=True, description="Cho phép thực hiện thao tác hay từ chối.")
 
 
-class WeatherReport(BaseModel):
-    """Báo cáo thời tiết có cấu trúc trả về từ `response_format` hoặc `with_structured_output`."""
+class ChatResponse(BaseModel):
+    """Kết quả phản hồi hội thoại kèm tổng thời gian và chi tiết từng bước thực thi."""
 
-    city: str = Field(description="Tên thành phố được báo cáo")
-    temperature_c: float = Field(description="Nhiệt độ hiện tại theo độ C")
-    humidity_percent: float = Field(description="Độ ẩm tương đối hiện tại (%)")
-    wind_kmh: float = Field(description="Tốc độ gió hiện tại (km/h)")
-    summary: str = Field(description="Tóm tắt ngắn gọn tình hình thời tiết bằng tiếng Việt")
+    thread_id: str
+    user_id: str
+    status: Literal["completed", "interrupted"]
+    answer: str
+    total_duration_ms: float
+    interrupt_requests: list[dict[str, Any]] | None = None
+    trace: list[dict[str, Any]]

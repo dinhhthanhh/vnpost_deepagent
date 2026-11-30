@@ -1,0 +1,21 @@
+services:
+  vnpost-agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vnpost-agent-lab:latest
+    container_name: vnpost-agent-lab
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://ai.vnpost.vn/vllm-qwen38-27b/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-no-key}
+      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3.8-27B-FP8}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-30.0}
+      WEATHER_API_TIMEOUT: ${WEATHER_API_TIMEOUT:-10.0}
+      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-vnpost_demo_user}
+    restart: unless-stopped

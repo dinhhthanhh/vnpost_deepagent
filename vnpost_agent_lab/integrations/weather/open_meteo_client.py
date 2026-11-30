@@ -1,4 +1,4 @@
-"""HTTP client kết nối Open-Meteo API (thời tiết và chất lượng không khí), tách biệt với tầng Tool."""
+"""Bộ kết nối giao thức HTTP tới dịch vụ dữ liệu khí tượng và chất lượng không khí Open-Meteo."""
 
 from typing import Any
 
