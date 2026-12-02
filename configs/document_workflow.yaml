@@ -1,0 +1,24 @@
+agent:
+  name: document_workflow
+  type: workflow
+  description: Quy trình phân tích và so sánh tài liệu có trạng thái, kiểm chứng bằng chứng (Verify) và thử lại tự động.
+  model:
+    provider: openai
+    profile: fast
+    temperature: 0
+  prompt:
+    system: prompts/document_workflow.txt
+  memory:
+    enabled: true
+    checkpointer: auto
+  workflow:
+    graph_name: document_analysis
+    max_retries: 2
+    enable_verification: true
+    require_human_approval: false
+  output:
+    format: structured_report
+    include_sources: true
+  allowed_roles:
+    - operator
+    - manager

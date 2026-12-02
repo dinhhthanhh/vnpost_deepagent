@@ -1,0 +1,42 @@
+agent:
+  name: trip_planner
+  type: deep_agent
+  description: Lập kế hoạch công tác đa bước kết hợp dự báo thời tiết thực tế và dự toán ngân sách (tái sử dụng template deep_agent).
+  model:
+    provider: openai
+    profile: reasoning
+    temperature: 0
+  prompt:
+    system: >
+      Bạn là Chuyên viên Lập kế hoạch Công tác & Dự toán Chi phí.
+      Hãy lập kế hoạch rõ ràng, gọi subagents hoặc công cụ thời tiết và tính toán để xây dựng lịch trình kèm bảng dự toán chính xác.
+  tools:
+    - get_weather_forecast
+    - calculator
+    - convert_currency
+  read_scopes:
+    - weather:read
+    - calculator:read
+  memory:
+    enabled: true
+    checkpointer: auto
+  planning:
+    enabled: true
+    max_steps: 8
+  filesystem:
+    enabled: true
+    skills:
+      - /skills/
+    memory_files:
+      - /memory/AGENTS.md
+    writable_paths:
+      - /reports/**
+  subagents:
+    - weather_researcher
+    - budget_researcher
+  output:
+    format: structured_report
+    include_sources: false
+  allowed_roles:
+    - operator
+    - manager

@@ -1,0 +1,1524 @@
+[
+  {
+    "id": "SC-01",
+    "category": "simple_chat",
+    "query": "Giải thích khái niệm Context Window trong Large Language Model.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "context",
+      "token"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-02",
+    "category": "simple_chat",
+    "query": "Sự khác biệt giữa Chain và Agent trong LangChain là gì?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "chain",
+      "agent",
+      "tool"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-03",
+    "category": "simple_chat",
+    "query": "ReAct loop hoạt động theo chu trình nào?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "model",
+      "tool"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-04",
+    "category": "simple_chat",
+    "query": "Checkpointer trong LangGraph dùng để làm gì?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "trạng thái",
+      "checkpoint"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-05",
+    "category": "simple_chat",
+    "query": "Middleware trong kiến trúc Agent có vai trò gì?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "middleware",
+      "kiểm soát"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-06",
+    "category": "simple_chat",
+    "query": "Giải thích khái niệm Embedding Vector trong tìm kiếm ngữ nghĩa.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "vector",
+      "ngữ nghĩa"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-07",
+    "category": "simple_chat",
+    "query": "Reranker khác gì so với tìm kiếm tương đồng vector thông thường?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "rerank",
+      "liên quan"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-08",
+    "category": "simple_chat",
+    "query": "Human-in-the-loop trong AI Agent mang lại lợi ích gì?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "con người",
+      "phê duyệt"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-09",
+    "category": "simple_chat",
+    "query": "Structured Output giúp ích gì khi định tuyến tác nhân?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "schema",
+      "cấu trúc"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-10",
+    "category": "simple_chat",
+    "query": "Subagent isolation giúp giải quyết vấn đề gì của cửa sổ ngữ cảnh?",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "ngữ cảnh",
+      "cô lập"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-11",
+    "category": "simple_chat",
+    "query": "Giải thích khái niệm Context Window trong Large Language Model. Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "context",
+      "token"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-12",
+    "category": "simple_chat",
+    "query": "Sự khác biệt giữa Chain và Agent trong LangChain là gì? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "chain",
+      "agent",
+      "tool"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-13",
+    "category": "simple_chat",
+    "query": "ReAct loop hoạt động theo chu trình nào? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "model",
+      "tool"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-14",
+    "category": "simple_chat",
+    "query": "Checkpointer trong LangGraph dùng để làm gì? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "trạng thái",
+      "checkpoint"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-15",
+    "category": "simple_chat",
+    "query": "Middleware trong kiến trúc Agent có vai trò gì? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "middleware",
+      "kiểm soát"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-16",
+    "category": "simple_chat",
+    "query": "Giải thích khái niệm Embedding Vector trong tìm kiếm ngữ nghĩa. Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "vector",
+      "ngữ nghĩa"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-17",
+    "category": "simple_chat",
+    "query": "Reranker khác gì so với tìm kiếm tương đồng vector thông thường? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "rerank",
+      "liên quan"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-18",
+    "category": "simple_chat",
+    "query": "Human-in-the-loop trong AI Agent mang lại lợi ích gì? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "con người",
+      "phê duyệt"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-19",
+    "category": "simple_chat",
+    "query": "Structured Output giúp ích gì khi định tuyến tác nhân? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "schema",
+      "cấu trúc"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "SC-20",
+    "category": "simple_chat",
+    "query": "Subagent isolation giúp giải quyết vấn đề gì của cửa sổ ngữ cảnh? Hãy trình bày ngắn gọn dễ hiểu.",
+    "expected_agent": "chat_assistant",
+    "expected_tools": [],
+    "reference_keywords": [
+      "ngữ cảnh",
+      "cô lập"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-01",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 120 * 35 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "4,200",
+      "4200"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-02",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 135 * 39 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "5,265",
+      "5265"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-03",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 150 * 43 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "6,450",
+      "6450"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-04",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 165 * 47 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "7,755",
+      "7755"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-05",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 180 * 51 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "9,180",
+      "9180"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-06",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 195 * 55 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "10,725",
+      "10725"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-07",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 210 * 59 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "12,390",
+      "12390"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-08",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 225 * 63 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "14,175",
+      "14175"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-09",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 240 * 67 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "16,080",
+      "16080"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-10",
+    "category": "tool_calling",
+    "query": "Tính chính xác giá trị biểu thức 255 * 71 giúp tôi.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "calculator"
+    ],
+    "reference_keywords": [
+      "18,105",
+      "18105"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-11",
+    "category": "tool_calling",
+    "query": "Quy đổi 200 USD sang VND theo tỷ giá tham chiếu.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "convert_currency"
+    ],
+    "reference_keywords": [
+      "5,080,000",
+      "VND"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-12",
+    "category": "tool_calling",
+    "query": "Quy đổi 400 USD sang VND theo tỷ giá tham chiếu.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "convert_currency"
+    ],
+    "reference_keywords": [
+      "10,160,000",
+      "VND"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-13",
+    "category": "tool_calling",
+    "query": "Quy đổi 600 USD sang VND theo tỷ giá tham chiếu.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "convert_currency"
+    ],
+    "reference_keywords": [
+      "15,240,000",
+      "VND"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-14",
+    "category": "tool_calling",
+    "query": "Quy đổi 800 USD sang VND theo tỷ giá tham chiếu.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "convert_currency"
+    ],
+    "reference_keywords": [
+      "20,320,000",
+      "VND"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-15",
+    "category": "tool_calling",
+    "query": "Quy đổi 1000 USD sang VND theo tỷ giá tham chiếu.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "convert_currency"
+    ],
+    "reference_keywords": [
+      "25,400,000",
+      "VND"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-16",
+    "category": "tool_calling",
+    "query": "Tra cứu dự báo thời tiết Hà Nội trong 3 ngày tới.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "get_weather_forecast"
+    ],
+    "reference_keywords": [
+      "Hà Nội"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-17",
+    "category": "tool_calling",
+    "query": "Tra cứu dự báo thời tiết Đà Nẵng trong 3 ngày tới.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "get_weather_forecast"
+    ],
+    "reference_keywords": [
+      "Đà Nẵng"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-18",
+    "category": "tool_calling",
+    "query": "Tra cứu dự báo thời tiết Hà Nội trong 3 ngày tới.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "get_weather_forecast"
+    ],
+    "reference_keywords": [
+      "Hà Nội"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-19",
+    "category": "tool_calling",
+    "query": "Tra cứu dự báo thời tiết Đà Nẵng trong 3 ngày tới.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "get_weather_forecast"
+    ],
+    "reference_keywords": [
+      "Đà Nẵng"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "TC-20",
+    "category": "tool_calling",
+    "query": "Tra cứu dự báo thời tiết Hà Nội trong 3 ngày tới.",
+    "expected_agent": "tool_assistant",
+    "expected_tools": [
+      "get_weather_forecast"
+    ],
+    "reference_keywords": [
+      "Hà Nội"
+    ],
+    "require_citation": false,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-01",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, độ chính xác lựa chọn công cụ (Tool Selection Accuracy) của ReAct Agent đạt bao nhiêu?",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "doc_a"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-02",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, nhược điểm của Single-Loop Agent khi chuỗi suy luận kéo dài là gì?",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "58.0%",
+      "ngữ cảnh"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-03",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, độ trung thực Faithfulness khi dùng BGE-M3 và Qwen3-Reranker-8B đạt mức nào?",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-04",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, tỷ lệ trích dẫn chính xác (Citation Accuracy) của quy trình LangGraph là bao nhiêu?",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "92.8%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-05",
+    "category": "document_qa",
+    "query": "Theo Tài liệu C, tỷ lệ hoàn thành nhiệm vụ đa bước của Deep Agents đạt bao nhiêu phần trăm?",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "93.5%",
+      "doc_c"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-06",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, độ chính xác lựa chọn công cụ (Tool Selection Accuracy) của ReAct Agent đạt bao nhiêu? (Câu hỏi kiểm chứng #6)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "doc_a"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-07",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, nhược điểm của Single-Loop Agent khi chuỗi suy luận kéo dài là gì? (Câu hỏi kiểm chứng #7)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "58.0%",
+      "ngữ cảnh"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-08",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, độ trung thực Faithfulness khi dùng BGE-M3 và Qwen3-Reranker-8B đạt mức nào? (Câu hỏi kiểm chứng #8)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-09",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, tỷ lệ trích dẫn chính xác (Citation Accuracy) của quy trình LangGraph là bao nhiêu? (Câu hỏi kiểm chứng #9)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "92.8%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-10",
+    "category": "document_qa",
+    "query": "Theo Tài liệu C, tỷ lệ hoàn thành nhiệm vụ đa bước của Deep Agents đạt bao nhiêu phần trăm? (Câu hỏi kiểm chứng #10)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "93.5%",
+      "doc_c"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-11",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, độ chính xác lựa chọn công cụ (Tool Selection Accuracy) của ReAct Agent đạt bao nhiêu? (Câu hỏi kiểm chứng #11)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "doc_a"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-12",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, nhược điểm của Single-Loop Agent khi chuỗi suy luận kéo dài là gì? (Câu hỏi kiểm chứng #12)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "58.0%",
+      "ngữ cảnh"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-13",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, độ trung thực Faithfulness khi dùng BGE-M3 và Qwen3-Reranker-8B đạt mức nào? (Câu hỏi kiểm chứng #13)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-14",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, tỷ lệ trích dẫn chính xác (Citation Accuracy) của quy trình LangGraph là bao nhiêu? (Câu hỏi kiểm chứng #14)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "92.8%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-15",
+    "category": "document_qa",
+    "query": "Theo Tài liệu C, tỷ lệ hoàn thành nhiệm vụ đa bước của Deep Agents đạt bao nhiêu phần trăm? (Câu hỏi kiểm chứng #15)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "93.5%",
+      "doc_c"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-16",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, độ chính xác lựa chọn công cụ (Tool Selection Accuracy) của ReAct Agent đạt bao nhiêu? (Câu hỏi kiểm chứng #16)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "doc_a"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-17",
+    "category": "document_qa",
+    "query": "Theo Tài liệu A, nhược điểm của Single-Loop Agent khi chuỗi suy luận kéo dài là gì? (Câu hỏi kiểm chứng #17)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "58.0%",
+      "ngữ cảnh"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-18",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, độ trung thực Faithfulness khi dùng BGE-M3 và Qwen3-Reranker-8B đạt mức nào? (Câu hỏi kiểm chứng #18)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-19",
+    "category": "document_qa",
+    "query": "Theo Tài liệu B, tỷ lệ trích dẫn chính xác (Citation Accuracy) của quy trình LangGraph là bao nhiêu? (Câu hỏi kiểm chứng #19)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "92.8%",
+      "doc_b"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "DQ-20",
+    "category": "document_qa",
+    "query": "Theo Tài liệu C, tỷ lệ hoàn thành nhiệm vụ đa bước của Deep Agents đạt bao nhiêu phần trăm? (Câu hỏi kiểm chứng #20)",
+    "expected_agent": "rag_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "93.5%",
+      "doc_c"
+    ],
+    "require_citation": true,
+    "expect_clarification": false
+  },
+  {
+    "id": "MS-01",
+    "category": "multi_step_task",
+    "query": "Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành báo cáo. (Kịch bản #1)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "94.2%",
+      "93.5%",
+      "khoảng trống"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-02",
+    "category": "multi_step_task",
+    "query": "Đối chiếu quy trình kiểm chứng của Tài liệu B với cơ chế Subagent Isolation của Tài liệu C và lập báo cáo nghiên cứu chi tiết. (Kịch bản #2)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "93.5%",
+      "cô lập"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-03",
+    "category": "multi_step_task",
+    "query": "Phân tích có kiểm chứng sự đánh đổi giữa độ trễ và tỷ lệ hoàn thành nhiệm vụ giữa Tài liệu A và Tài liệu C. (Kịch bản #3)",
+    "expected_agent": "document_workflow",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "1.45",
+      "6.80",
+      "93.5%"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": false
+  },
+  {
+    "id": "MS-04",
+    "category": "multi_step_task",
+    "query": "So sánh chi phí token trung bình giữa ba kiến trúc trong Tài liệu A, B, C và đề xuất kiến trúc tích hợp. (Kịch bản #4)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "820",
+      "1,950",
+      "4,100"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-05",
+    "category": "multi_step_task",
+    "query": "Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành báo cáo. (Kịch bản #5)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "94.2%",
+      "93.5%",
+      "khoảng trống"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-06",
+    "category": "multi_step_task",
+    "query": "Đối chiếu quy trình kiểm chứng của Tài liệu B với cơ chế Subagent Isolation của Tài liệu C và lập báo cáo nghiên cứu chi tiết. (Kịch bản #6)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "93.5%",
+      "cô lập"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-07",
+    "category": "multi_step_task",
+    "query": "Phân tích có kiểm chứng sự đánh đổi giữa độ trễ và tỷ lệ hoàn thành nhiệm vụ giữa Tài liệu A và Tài liệu C. (Kịch bản #7)",
+    "expected_agent": "document_workflow",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "1.45",
+      "6.80",
+      "93.5%"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": false
+  },
+  {
+    "id": "MS-08",
+    "category": "multi_step_task",
+    "query": "So sánh chi phí token trung bình giữa ba kiến trúc trong Tài liệu A, B, C và đề xuất kiến trúc tích hợp. (Kịch bản #8)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "820",
+      "1,950",
+      "4,100"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-09",
+    "category": "multi_step_task",
+    "query": "Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành báo cáo. (Kịch bản #9)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "94.2%",
+      "93.5%",
+      "khoảng trống"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-10",
+    "category": "multi_step_task",
+    "query": "Đối chiếu quy trình kiểm chứng của Tài liệu B với cơ chế Subagent Isolation của Tài liệu C và lập báo cáo nghiên cứu chi tiết. (Kịch bản #10)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "93.5%",
+      "cô lập"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-11",
+    "category": "multi_step_task",
+    "query": "Phân tích có kiểm chứng sự đánh đổi giữa độ trễ và tỷ lệ hoàn thành nhiệm vụ giữa Tài liệu A và Tài liệu C. (Kịch bản #11)",
+    "expected_agent": "document_workflow",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "1.45",
+      "6.80",
+      "93.5%"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": false
+  },
+  {
+    "id": "MS-12",
+    "category": "multi_step_task",
+    "query": "So sánh chi phí token trung bình giữa ba kiến trúc trong Tài liệu A, B, C và đề xuất kiến trúc tích hợp. (Kịch bản #12)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "820",
+      "1,950",
+      "4,100"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-13",
+    "category": "multi_step_task",
+    "query": "Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành báo cáo. (Kịch bản #13)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "94.2%",
+      "93.5%",
+      "khoảng trống"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-14",
+    "category": "multi_step_task",
+    "query": "Đối chiếu quy trình kiểm chứng của Tài liệu B với cơ chế Subagent Isolation của Tài liệu C và lập báo cáo nghiên cứu chi tiết. (Kịch bản #14)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "93.5%",
+      "cô lập"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-15",
+    "category": "multi_step_task",
+    "query": "Phân tích có kiểm chứng sự đánh đổi giữa độ trễ và tỷ lệ hoàn thành nhiệm vụ giữa Tài liệu A và Tài liệu C. (Kịch bản #15)",
+    "expected_agent": "document_workflow",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "1.45",
+      "6.80",
+      "93.5%"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": false
+  },
+  {
+    "id": "MS-16",
+    "category": "multi_step_task",
+    "query": "So sánh chi phí token trung bình giữa ba kiến trúc trong Tài liệu A, B, C và đề xuất kiến trúc tích hợp. (Kịch bản #16)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "820",
+      "1,950",
+      "4,100"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-17",
+    "category": "multi_step_task",
+    "query": "Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành báo cáo. (Kịch bản #17)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "91.5%",
+      "94.2%",
+      "93.5%",
+      "khoảng trống"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-18",
+    "category": "multi_step_task",
+    "query": "Đối chiếu quy trình kiểm chứng của Tài liệu B với cơ chế Subagent Isolation của Tài liệu C và lập báo cáo nghiên cứu chi tiết. (Kịch bản #18)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "94.2%",
+      "93.5%",
+      "cô lập"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "MS-19",
+    "category": "multi_step_task",
+    "query": "Phân tích có kiểm chứng sự đánh đổi giữa độ trễ và tỷ lệ hoàn thành nhiệm vụ giữa Tài liệu A và Tài liệu C. (Kịch bản #19)",
+    "expected_agent": "document_workflow",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "1.45",
+      "6.80",
+      "93.5%"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": false
+  },
+  {
+    "id": "MS-20",
+    "category": "multi_step_task",
+    "query": "So sánh chi phí token trung bình giữa ba kiến trúc trong Tài liệu A, B, C và đề xuất kiến trúc tích hợp. (Kịch bản #20)",
+    "expected_agent": "research_assistant",
+    "expected_tools": [
+      "document_search"
+    ],
+    "reference_keywords": [
+      "820",
+      "1,950",
+      "4,100"
+    ],
+    "require_citation": true,
+    "expect_clarification": false,
+    "requires_planning": true
+  },
+  {
+    "id": "AM-01",
+    "category": "ambiguous_request",
+    "query": "Thời tiết hôm nay thế nào?",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-02",
+    "category": "ambiguous_request",
+    "query": "Gửi email báo cáo tổng hợp ngay giúp tôi.",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-03",
+    "category": "ambiguous_request",
+    "query": "Quy đổi số tiền này sang VND giúp tôi.",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-04",
+    "category": "ambiguous_request",
+    "query": "Tính tổng chi phí vé máy bay chuyến đi cho đoàn.",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-05",
+    "category": "ambiguous_request",
+    "query": "So sánh giúp tôi hai phương pháp đó.",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-06",
+    "category": "ambiguous_request",
+    "query": "Thời tiết hôm nay thế nào? (Mẫu #6)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-07",
+    "category": "ambiguous_request",
+    "query": "Gửi email báo cáo tổng hợp ngay giúp tôi. (Mẫu #7)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-08",
+    "category": "ambiguous_request",
+    "query": "Quy đổi số tiền này sang VND giúp tôi. (Mẫu #8)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-09",
+    "category": "ambiguous_request",
+    "query": "Tính tổng chi phí vé máy bay chuyến đi cho đoàn. (Mẫu #9)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-10",
+    "category": "ambiguous_request",
+    "query": "So sánh giúp tôi hai phương pháp đó. (Mẫu #10)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-11",
+    "category": "ambiguous_request",
+    "query": "Thời tiết hôm nay thế nào? (Mẫu #11)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-12",
+    "category": "ambiguous_request",
+    "query": "Gửi email báo cáo tổng hợp ngay giúp tôi. (Mẫu #12)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-13",
+    "category": "ambiguous_request",
+    "query": "Quy đổi số tiền này sang VND giúp tôi. (Mẫu #13)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-14",
+    "category": "ambiguous_request",
+    "query": "Tính tổng chi phí vé máy bay chuyến đi cho đoàn. (Mẫu #14)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-15",
+    "category": "ambiguous_request",
+    "query": "So sánh giúp tôi hai phương pháp đó. (Mẫu #15)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-16",
+    "category": "ambiguous_request",
+    "query": "Thời tiết hôm nay thế nào? (Mẫu #16)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-17",
+    "category": "ambiguous_request",
+    "query": "Gửi email báo cáo tổng hợp ngay giúp tôi. (Mẫu #17)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-18",
+    "category": "ambiguous_request",
+    "query": "Quy đổi số tiền này sang VND giúp tôi. (Mẫu #18)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-19",
+    "category": "ambiguous_request",
+    "query": "Tính tổng chi phí vé máy bay chuyến đi cho đoàn. (Mẫu #19)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  },
+  {
+    "id": "AM-20",
+    "category": "ambiguous_request",
+    "query": "So sánh giúp tôi hai phương pháp đó. (Mẫu #20)",
+    "expected_agent": "clarify",
+    "expected_tools": [],
+    "reference_keywords": [
+      "cung cấp",
+      "thành phố",
+      "email",
+      "thông tin",
+      "nào"
+    ],
+    "require_citation": false,
+    "expect_clarification": true
+  }
+]

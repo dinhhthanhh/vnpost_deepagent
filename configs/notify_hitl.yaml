@@ -1,0 +1,19 @@
+agent:
+  name: notify_hitl
+  type: workflow
+  description: Soạn bản nháp email và tạm dừng chờ con người phê duyệt, chỉnh sửa hoặc từ chối (HITL interrupt).
+  model:
+    provider: openai
+    profile: fast
+    temperature: 0
+  write_scopes:
+    - notify:write
+  memory:
+    enabled: true
+    checkpointer: auto
+  workflow:
+    graph_name: notify_hitl
+    require_human_approval: true
+  output:
+    format: concise
+    include_sources: false

@@ -1,21 +1,63 @@
 services:
-  vnpost-agent-api:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-framework-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vnpost}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vnpost_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-vnpost_ai}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vnpost} -d ${POSTGRES_DB:-vnpost_ai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  adminer:
+    image: adminer:latest
+    container_name: agent-framework-adminer
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-api:
     build:
       context: .
       dockerfile: Dockerfile
-    image: vnpost-agent-lab:latest
-    container_name: vnpost-agent-lab
+    image: reusable-ai-agent-framework:latest
+    container_name: agent-framework-api
     ports:
       - "${APP_PORT:-8000}:8000"
     env_file:
       - path: .env
         required: false
     environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://ai.vnpost.vn/vllm-qwen38-27b/v1}
       LLM_API_KEY: ${LLM_API_KEY:-no-key}
       LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3.8-27B-FP8}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
-      LLM_TIMEOUT: ${LLM_TIMEOUT:-30.0}
-      WEATHER_API_TIMEOUT: ${WEATHER_API_TIMEOUT:-10.0}
-      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-vnpost_demo_user}
+      LLM_DEEP_REASONING_EFFORT: ${LLM_DEEP_REASONING_EFFORT:-medium}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-45.0}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-vnpost_bge_m3}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://ai.vnpost.vn/vllm-bge-m3/v1}
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-true}
+      RERANKER_URL: ${RERANKER_URL:-https://ai.vnpost.vn/vllm-qwen3-reranker-8b/rerank}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://vnpost:vnpost_secret@postgres:5432/vnpost_ai}
+      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-vnpost_operator_01}
+      DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-vnpost_hn}
+      DEFAULT_ROLE: ${DEFAULT_ROLE:-operator}
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  postgres_data:

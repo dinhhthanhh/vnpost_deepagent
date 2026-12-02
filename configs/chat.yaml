@@ -1,0 +1,21 @@
+agent:
+  name: chat_assistant
+  type: chat
+  description: Trò chuyện đa lượt, giải thích khái niệm học thuật và duy trì lịch sử hội thoại.
+  model:
+    provider: openai
+    profile: fast
+    temperature: 0
+  prompt:
+    system: prompts/chat_agent.txt
+  memory:
+    enabled: true
+    checkpointer: auto
+    summarization_enabled: true
+    max_tokens_before_summary: 4000
+  planning:
+    enabled: false
+    max_steps: 6
+  output:
+    format: markdown
+    include_sources: false

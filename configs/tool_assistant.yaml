@@ -1,0 +1,28 @@
+agent:
+  name: tool_assistant
+  type: tool
+  description: Tự động lựa chọn và thực thi công cụ tính toán AST, tỷ giá, thời tiết và tìm kiếm.
+  model:
+    provider: openai
+    profile: fast
+    temperature: 0
+  prompt:
+    system: prompts/tool_agent.txt
+  tools:
+    - calculator
+    - convert_currency
+    - get_weather_forecast
+    - web_search
+  read_scopes:
+    - calculator:read
+    - weather:read
+    - search:read
+  memory:
+    enabled: true
+    checkpointer: auto
+  planning:
+    enabled: false
+    max_steps: 6
+  output:
+    format: markdown
+    include_sources: false

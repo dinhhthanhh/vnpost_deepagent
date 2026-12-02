@@ -1,232 +1,217 @@
 {
   "info": {
-    "name": "VNPost Agent Lab — LangChain Postman Trace API",
-    "_postman_id": "8c5d9f41-7e12-4a20-9b18-1c2d3e4f5a6b",
-    "description": "Bộ kịch bản kiểm thử trợ lý thời tiết VNPost trên Postman kèm nhật ký từng bước gọi mô hình, công cụ và thời gian thực thi.",
+    "name": "Reusable AI Agent Framework — AI Research Assistant",
+    "_postman_id": "9a7d2b40-4f1c-4c88-a2b3-8f1927ab2026",
+    "description": "Bộ kịch bản kiểm thử toàn trình cho Reusable AI Agent Framework (LangChain 1.5 · LangGraph 1.2 · Deep Agents 0.7 · BGE-M3 · Qwen3-Reranker-8B · PostgreSQL).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "base_url",
       "value": "http://localhost:8000"
-    },
-    {
-      "key": "user_id",
-      "value": "vnpost_demo_user"
-    },
-    {
-      "key": "thread_id",
-      "value": "session-postman-01"
-    },
-    {
-      "key": "hitl_thread_id",
-      "value": "session-hitl-01"
     }
   ],
   "item": [
     {
-      "name": "0. Health Check",
-      "request": {
-        "method": "GET",
-        "header": [],
-        "url": {
-          "raw": "{{base_url}}/health",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "health"
-          ]
+      "name": "1. Health & Agent Templates Discovery",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/health"
+          }
         },
-        "description": "Kiểm tra trạng thái sẵn sàng của dịch vụ."
-      }
+        {
+          "name": "GET /agents/templates (6 BaseAgent Templates & Shared Tools)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/agents/templates"
+          }
+        },
+        {
+          "name": "GET /agents/configs (Loaded YAML Configs)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/agents/configs"
+          }
+        }
+      ]
     },
     {
-      "name": "1. Chat — Gọi song song 2 công cụ + Xem Trace Log",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"message\": \"Chất lượng không khí và thời tiết Đà Nẵng hôm nay thế nào? Có nên chạy bộ ngoài trời không?\",\n  \"thread_id\": \"{{thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
+      "name": "2. RAG Knowledge Base (BGE-M3 + Qwen3-Reranker-8B)",
+      "item": [
+        {
+          "name": "GET /documents",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/documents"
           }
         },
-        "url": {
-          "raw": "{{base_url}}/chat",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat"
-          ]
-        },
-        "description": "Kiểm tra luồng gọi song song thời tiết và chất lượng không khí, quan sát dữ liệu từng công cụ trả về và thời gian xử lý."
-      }
+        {
+          "name": "POST /documents/ingest-text",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Id", "value": "researcher_01"},
+              {"key": "X-User-Role", "value": "operator"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"doc_d_adaptive_routing.md\",\n  \"content\": \"# Tài liệu D: Adaptive Agent Routing\\nPhương pháp định tuyến động giữa LangChain, LangGraph và Deep Agents giúp tiết kiệm 54% chi phí token mà vẫn giữ độ chính xác 93.1%.\"\n}"
+            },
+            "url": "{{base_url}}/documents/ingest-text"
+          }
+        }
+      ]
     },
     {
-      "name": "2. Chat — Bộ nhớ ngắn hạn theo phiên",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"message\": \"Thế độ ẩm và tốc độ gió hiện tại ở đó là bao nhiêu?\",\n  \"thread_id\": \"{{thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
+      "name": "3. AI Research Assistant Scenarios (Supervisor & Templates)",
+      "item": [
+        {
+          "name": "Scenario A — Simple Q&A (BasicChatAgent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "customer"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-chat-01\",\n  \"message\": \"Phân biệt vai trò giữa LangChain, LangGraph và Deep Agents trong kiến trúc Agent hiện đại.\"\n}"
+            },
+            "url": "{{base_url}}/chat"
           }
         },
-        "url": {
-          "raw": "{{base_url}}/chat",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat"
-          ]
+        {
+          "name": "Scenario B — Multi-Tool Calling (AST Calculator + Weather)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "customer"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-tool-01\",\n  \"message\": \"Xem thời tiết Đà Nẵng hôm nay và tính tổng tiền 4 vé 1.850.000đ cộng 10% thuế.\"\n}"
+            },
+            "url": "{{base_url}}/chat"
+          }
         },
-        "description": "Hỏi tiếp không nhắc lại tên thành phố để kiểm tra ghi nhớ ngữ cảnh trong cùng một phiên."
-      }
+        {
+          "name": "Scenario C — Grounded Document Q&A (RAGAgent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "customer"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-rag-01\",\n  \"message\": \"Theo Tài liệu B, việc kết hợp BGE-M3 và Qwen3-Reranker-8B giúp cải thiện chỉ số Faithfulness như thế nào?\"\n}"
+            },
+            "url": "{{base_url}}/chat"
+          }
+        },
+        {
+          "name": "Scenario D — Controlled Document Analysis Workflow (LangGraph)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "operator"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-workflow-01\",\n  \"agent_name\": \"document_workflow\",\n  \"message\": \"Phân tích có kiểm chứng và so sánh phương pháp giữa Tài liệu A và Tài liệu B.\"\n}"
+            },
+            "url": "{{base_url}}/chat"
+          }
+        },
+        {
+          "name": "Scenario E — Deep Multi-Document Research Report (Deep Agents v0.7)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "manager"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-research-01\",\n  \"message\": \"Hãy đọc ba tài liệu A, B, C, tổng hợp các phương pháp được đề xuất, so sánh ưu nhược điểm, chỉ ra khoảng trống nghiên cứu và viết thành một báo cáo.\"\n}"
+            },
+            "url": "{{base_url}}/chat"
+          }
+        },
+        {
+          "name": "Scenario F — SSE Streaming (/chat/stream)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "operator"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-stream-01\",\n  \"message\": \"Quy đổi 500 USD sang VND theo tỷ giá tham chiếu.\"\n}"
+            },
+            "url": "{{base_url}}/chat/stream"
+          }
+        }
+      ]
     },
     {
-      "name": "3a. Chat — Tạm dừng chờ phê duyệt lưu thành phố mặc định",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"message\": \"Hãy lưu Hà Nội làm thành phố mặc định của tôi.\",\n  \"thread_id\": \"{{hitl_thread_id}}\",\n  \"user_id\": \"{{user_id}}\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": {
-          "raw": "{{base_url}}/chat",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat"
-          ]
-        },
-        "description": "Kiểm tra cơ chế tạm dừng trước thao tác ghi dữ liệu để chờ người dùng xác nhận."
-      }
-    },
-    {
-      "name": "3b. Chat — Phê duyệt cho phép lưu thành phố mặc định",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"thread_id\": \"{{hitl_thread_id}}\",\n  \"user_id\": \"{{user_id}}\",\n  \"approved\": true\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
+      "name": "4. Human-in-the-Loop Approval & Dynamic Agent Factory",
+      "item": [
+        {
+          "name": "Step 1 — Trigger HITL Email Draft Interrupt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Id", "value": "cust_01"},
+              {"key": "X-User-Role", "value": "customer"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-hitl-01\",\n  \"message\": \"Gửi email tóm tắt kết quả nghiên cứu cho minh@example.com\"\n}"
+            },
+            "url": "{{base_url}}/chat"
           }
         },
-        "url": {
-          "raw": "{{base_url}}/chat/approve",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat",
-            "approve"
-          ]
-        },
-        "description": "Gửi quyết định đồng ý để tác nhân lưu thành phố mặc định vào bộ nhớ dài hạn."
-      }
-    },
-    {
-      "name": "4. Chat — Bộ nhớ dài hạn xuyên phiên theo người dùng",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"message\": \"Thời tiết hôm nay ở thành phố mặc định của tôi thế nào?\",\n  \"thread_id\": \"session-new-thread-99\",\n  \"user_id\": \"{{user_id}}\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
+        {
+          "name": "Step 2 — Resume HITL via /chat/approve (Edit & Send)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Id", "value": "op_01"},
+              {"key": "X-User-Role", "value": "operator"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thread_id\": \"demo-hitl-01\",\n  \"decision\": \"edit\",\n  \"edited_subject\": \"[Đã kiểm duyệt] Báo cáo tổng hợp 3 tài liệu nghiên cứu\"\n}"
+            },
+            "url": "{{base_url}}/chat/approve"
           }
         },
-        "url": {
-          "raw": "{{base_url}}/chat",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat"
-          ]
-        },
-        "description": "Đổi sang mã phiên mới nhưng giữ cùng người dùng để kiểm chứng đọc bộ nhớ dài hạn."
-      }
-    },
-    {
-      "name": "5. Chat — Ẩn email nhạy cảm và xử lý lỗi công cụ an toàn",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
+        {
+          "name": "POST /agents/from-config (Build New Agent Dynamically)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {"key": "Content-Type", "value": "application/json"},
+              {"key": "X-User-Role", "value": "manager"}
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"config\": {\n    \"name\": \"custom_finance_helper\",\n    \"type\": \"tool\",\n    \"tools\": [\"calculator\", \"convert_currency\"],\n    \"prompt\": \"Bạn là trợ lý tài chính. Luôn dùng công cụ tính toán.\"\n  },\n  \"query\": \"Quy đổi 1200 USD sang VND\",\n  \"register_globally\": true\n}"
+            },
+            "url": "{{base_url}}/agents/from-config"
           }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"message\": \"Email tôi là user@vnpost.vn, xem giúp thời tiết thành phố XyzKhongTonTai123\",\n  \"thread_id\": \"session-error-test\",\n  \"user_id\": \"{{user_id}}\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": {
-          "raw": "{{base_url}}/chat",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "chat"
-          ]
-        },
-        "description": "Kiểm tra che địa chỉ email và ghi nhận lỗi không tìm thấy thành phố trong nhật ký thực thi."
-      }
+        }
+      ]
     }
   ]
 }
