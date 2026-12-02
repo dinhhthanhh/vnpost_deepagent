@@ -35,18 +35,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        runtime.startup()
         try:
+            runtime.startup()
             yield
         finally:
             runtime.close()
 
     application = FastAPI(
-        title="Reusable AI Agent Framework — AI Research Assistant",
+        title="AI Research Assistant",
         description=(
-            "Nền tảng AI Agent module hóa xây dựng trên LangChain 1.5, LangGraph 1.2 và Deep Agents 0.7 "
-            "(tích hợp vLLM Qwen3.8-27B, BGE-M3 Embeddings, Qwen3-Reranker-8B, PostgreSQL Checkpointer/Store "
-            "và bộ YAML Agent Templates tái sử dụng)."
+            "Nền tảng AI Agent module hóa xây dựng trên LangChain, LangGraph và Deep Agents"
         ),
         version="1.0.0",
         lifespan=lifespan,
