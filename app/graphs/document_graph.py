@@ -1,8 +1,8 @@
-"""Document Analysis Workflow bằng LangGraph 1.2: Classify -> Plan -> Retrieve -> Analyze -> Compare -> Verify -> Synthesize."""
+"""Document Analysis Workflow bằng LangGraph 1.2: Classify -> Plan -> Retrieve -> Analyze -> Compare -> Verify -> Human Approval -> Synthesize."""
 
 from typing import Annotated, Any, Literal, TypedDict
 
-from langchain.messages import AIMessage, HumanMessage, SystemMessage
+from langchain.messages import HumanMessage, SystemMessage
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
@@ -11,26 +11,27 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import RetryPolicy, interrupt
-from pydantic import BaseModel, Field
 
 from app.core.agent_config import Principal
 from app.retrieval.vector_store import KnowledgeBaseManager
 
 RETRIEVE_RETRY_POLICY = RetryPolicy(max_attempts=2, retry_on=(ConnectionError, TimeoutError))
 
-
-class VerificationResult(BaseModel):
-    """Kết quả kiểm chứng bằng chứng ở nút `verify`."""
-
-    is_sufficient: bool = Field(description="Bằng chứng đã đủ trả lời câu hỏi hay chưa.")
-    has_citations: bool = Field(description="Phân tích đã đính kèm nguồn trích dẫn hay chưa.")
-    missing_aspects: str = Field(default="", description="Khía cạnh còn thiếu cần truy xuất bổ sung.")
+RESEARCH_REPORT_SECTIONS_GUIDE = (
+    "Khi xuất báo cáo nghiên cứu, trình bày đủ 9 mục chuẩn: "
+    "1. Introduction, 2. Document Overview, 3. Research Methodology Analysis, "
+    "4. Comparative Analysis, 5. Advantages and Limitations, 6. Research Gaps, "
+    "7. Recommendations, 8. Conclusion, 9. References and Citations."
+)
 
 
 class DocumentWorkflowState(TypedDict, total=False):
-    """State dùng chung giữa các node trong Document Analysis Workflow (Mục 3.3.B)."""
+    """Trạng thái truyền qua các bước của quy trình phân tích tài liệu có kiểm chứng và HITL."""
 
     user_query: str
+    sub_query: str
+    file_ids: list[str]
+    output_format: str
     messages: Annotated[list[AnyMessage], add_messages]
     principal: Principal
     intent: Literal["single_qa", "comparative", "report"]
@@ -41,11 +42,14 @@ class DocumentWorkflowState(TypedDict, total=False):
     verification: dict[str, Any]
     retry_count: int
     human_review: dict[str, Any]
+    agent_outputs: list[dict[str, Any]]
     final_answer: str
     errors: list[str]
 
 
-def _detect_doc_intent(query: str) -> Literal["single_qa", "comparative", "report"]:
+def _detect_doc_intent(query: str, output_format: str = "") -> Literal["single_qa", "comparative", "report"]:
+    if output_format == "research_report":
+        return "report"
     lowered = query.casefold()
     if any(kw in lowered for kw in ("so sánh", "đối chiếu", "ưu nhược điểm", "khác nhau", "compare")):
         return "comparative"
@@ -58,20 +62,21 @@ def build_document_analysis_graph(
     *,
     model: BaseChatModel,
     knowledge_base: KnowledgeBaseManager,
+    agent_name: str = "document_workflow",
     system_prompt: str = "",
     max_retries: int = 2,
     enable_verification: bool = True,
     require_human_approval: bool = False,
     checkpointer: BaseCheckpointSaver | None = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
-    """Biên dịch StateGraph phân tích tài liệu có kiểm chứng bằng chứng, thử lại và HITL."""
-
+    """Biên dịch StateGraph phân tích tài liệu có kiểm chứng bằng chứng, tự thử lại và duyệt HITL."""
+ 
     def classify_node(state: DocumentWorkflowState) -> dict[str, Any]:
-        raw_q = state.get("user_query", "").strip()
+        raw_q = (state.get("sub_query") or state.get("user_query") or "").strip()
         if not raw_q and state.get("messages"):
             last = state["messages"][-1]
             raw_q = last.text if hasattr(last, "text") else str(last.content)
-        intent = _detect_doc_intent(raw_q)
+        intent = _detect_doc_intent(raw_q, str(state.get("output_format") or ""))
         return {
             "user_query": raw_q,
             "intent": intent,
@@ -86,13 +91,13 @@ def build_document_analysis_graph(
                 "Truy xuất các đoạn tài liệu liên quan từ nhiều nguồn",
                 "Phân tích phương pháp và số liệu từng tài liệu",
                 "Đối chiếu ưu/nhược điểm và khoảng trống nghiên cứu",
-                "Kiểm chứng trích dẫn và tổng hợp báo cáo so sánh",
+                "Kiểm chứng trích dẫn, chờ phê duyệt và tổng hợp báo cáo so sánh",
             ]
         elif intent == "report":
             steps = [
                 "Thu thập bằng chứng diện rộng từ kho tài liệu",
-                "Trích xuất đóng góp chính và kết quả thực nghiệm",
-                "Kiểm tra độ bao phủ thông tin và tổng hợp báo cáo có cấu trúc",
+                "Trích xuất đóng góp chính, phương pháp và kết quả thực nghiệm",
+                "Kiểm tra độ bao phủ thông tin, chờ phê duyệt và tổng hợp báo cáo 9 mục chuẩn",
             ]
         else:
             steps = [
@@ -107,7 +112,11 @@ def build_document_analysis_graph(
         missing = (state.get("verification") or {}).get("missing_aspects", "")
         expanded_query = f"{query} {missing}".strip() if retries > 0 and missing else query
         top_k = min(10, 4 + retries * 3)
-        hits = knowledge_base.search(expanded_query, top_k=top_k)
+        hits = knowledge_base.search(
+            expanded_query,
+            top_k=top_k,
+            file_ids=state.get("file_ids") or None,
+        )
         return {"documents": hits}
 
     def analyze_node(state: DocumentWorkflowState, config: RunnableConfig) -> dict[str, Any]:
@@ -115,7 +124,10 @@ def build_document_analysis_graph(
         if not docs:
             return {
                 "analysis_results": [],
-                "errors": [*(state.get("errors") or []), "Không tìm thấy tài liệu phù hợp trong kho tri thức."],
+                "errors": [
+                    *(state.get("errors") or []),
+                    "Không tìm thấy tài liệu phù hợp trong kho tri thức.",
+                ],
             }
 
         context_blocks = "\n\n".join(
@@ -149,12 +161,14 @@ def build_document_analysis_graph(
             return {"comparison_summary": analyses[-1] if analyses else ""}
 
         joined_analysis = "\n\n".join(analyses)
+        report_hint = f"\n{RESEARCH_REPORT_SECTIONS_GUIDE}" if intent == "report" else ""
         reply = model.invoke(
             [
                 SystemMessage(
                     content=(
                         "Bạn là chuyên gia đối chiếu học thuật. Từ kết quả phân tích, hãy so sánh rõ "
                         "phương pháp, ưu/nhược điểm và khoảng trống nghiên cứu, giữ nguyên [Nguồn: ...]."
+                        f"{report_hint}"
                     )
                 ),
                 HumanMessage(
@@ -185,10 +199,12 @@ def build_document_analysis_graph(
         )
         intent = state.get("intent", "single_qa")
         unique_sources = {d.get("source") for d in docs if d.get("source")}
+        requested_files = state.get("file_ids") or []
+        available_docs = len(requested_files) if requested_files else knowledge_base.document_count
         needs_more_sources = (
             intent in {"comparative", "report"}
             and len(unique_sources) < 2
-            and knowledge_base.document_count >= 2
+            and available_docs >= 2
         )
 
         is_sufficient = has_docs and has_citations and not needs_more_sources
@@ -196,10 +212,11 @@ def build_document_analysis_graph(
         if not has_docs:
             missing = "tổng quan phương pháp kết quả nghiên cứu"
         elif needs_more_sources:
-            missing = "phương pháp ưu nhược điểm khoảng trống nghiên cứu các tài liệu A B C"
+            missing = "phương pháp ưu nhược điểm số liệu kết luận tài liệu liên quan"
         elif not has_citations:
             missing = "nguồn trích dẫn cụ thể"
 
+        # Tăng `retry_count` ngay khi kiểm chứng chưa đạt để `route_after_verify` quyết định thử lại hay dừng
         return {
             "verification": {
                 "is_sufficient": is_sufficient,
@@ -214,6 +231,7 @@ def build_document_analysis_graph(
     ) -> Literal["retrieve", "human_approval", "synthesize"]:
         ver = state.get("verification") or {}
         retries = int(state.get("retry_count", 0))
+        # Dùng `<=` vì `retry_count` đã vừa được tăng lên 1 ở `verify_node` trước khi rẽ nhánh
         if not ver.get("is_sufficient", True) and retries <= max_retries:
             return "retrieve"
         if require_human_approval:
@@ -221,45 +239,50 @@ def build_document_analysis_graph(
         return "synthesize"
 
     def human_approval_node(state: DocumentWorkflowState) -> dict[str, Any]:
+        # Tạm dừng quy trình và trả bản nháp báo cáo cho người dùng kiểm duyệt qua `/chat/approve`;
+        # khi gọi Command(resume=...), quyết định duyệt sẽ được trả về ngay tại đây.
         draft_preview = state.get("comparison_summary") or "\n".join(state.get("analysis_results") or [])
         decision = interrupt(
             {
-                "type": "workflow_approval",
+                "type": "report_approval",
                 "query": state.get("user_query", ""),
                 "draft_report": draft_preview,
-                "sources": sorted({str(d.get("source", "")) for d in (state.get("documents") or [])}),
+                "sources": sorted(
+                    {str(d.get("source", "")) for d in (state.get("documents") or []) if d.get("source")}
+                ),
             }
         )
         return {"human_review": decision if isinstance(decision, dict) else {"decision": str(decision)}}
 
-    def synthesize_node(state: DocumentWorkflowState, config: RunnableConfig) -> dict[str, Any]:
+    def synthesize_node(state: DocumentWorkflowState) -> dict[str, Any]:
         review = state.get("human_review") or {}
         if review.get("decision") == "reject":
             reason = review.get("reason") or "Báo cáo phân tích bị từ chối ở bước kiểm duyệt."
-            msg = f"Quy trình phân tích đã dừng theo quyết định kiểm duyệt: {reason}"
-            return {"final_answer": msg, "messages": [AIMessage(content=msg)]}
-
-        if review.get("edited_body"):
-            edited = str(review["edited_body"])
-            return {"final_answer": edited, "messages": [AIMessage(content=edited)]}
-
-        docs = state.get("documents") or []
-        if not docs:
-            fallback = (
-                "Hiện không tìm thấy tài liệu nào khớp với yêu cầu trong kho tri thức. "
-                "Vui lòng tải lên tài liệu PDF/DOCX/MD qua `/documents/upload` và thử lại."
-            )
-            return {"final_answer": fallback, "messages": [AIMessage(content=fallback)]}
-
-        draft = state.get("comparison_summary") or "\n".join(state.get("analysis_results") or [])
-        citations = sorted({str(d.get("citation", "")) for d in docs if d.get("citation")})
-        if "[Nguồn:" not in draft and citations:
-            refs = "\n".join(f"- {c}" for c in citations)
-            final_text = f"{draft}\n\n### Nguồn trích dẫn\n{refs}"
+            final_text = f"Quy trình phân tích đã dừng theo quyết định kiểm duyệt: {reason}"
+        elif review.get("edited_report"):
+            final_text = str(review["edited_report"])
         else:
-            final_text = draft
+            docs = state.get("documents") or []
+            if not docs:
+                final_text = (
+                    "Hiện không tìm thấy tài liệu nào khớp với yêu cầu trong kho tri thức. "
+                    "Vui lòng tải lên tài liệu PDF/DOCX/TXT qua `/documents/upload` và thử lại."
+                )
+            else:
+                draft = state.get("comparison_summary") or "\n".join(state.get("analysis_results") or [])
+                citations = sorted({str(d.get("citation", "")) for d in docs if d.get("citation")})
+                if "[Nguồn:" not in draft and citations:
+                    refs = "\n".join(f"- {c}" for c in citations)
+                    final_text = f"{draft}\n\n### Nguồn trích dẫn\n{refs}"
+                else:
+                    final_text = draft
 
-        return {"final_answer": final_text, "messages": [AIMessage(content=final_text)]}
+        # Chỉ trả `final_answer` và `agent_outputs` (không ghi trùng AIMessage vào `messages`
+        # vì nút `synthesize` của Supervisor sẽ nối câu trả lời cuối một lần duy nhất).
+        return {
+            "final_answer": final_text,
+            "agent_outputs": [{"agent": agent_name, "content": final_text}],
+        }
 
     builder = StateGraph(DocumentWorkflowState)
     builder.add_node("classify", classify_node)

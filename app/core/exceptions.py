@@ -18,16 +18,8 @@ class DocumentProcessingError(AgentFrameworkError):
 
 
 class ExternalServiceError(AgentFrameworkError):
-    """Lỗi kết nối hoặc dữ liệu trả về từ dịch vụ bên ngoài (Embedding, Reranker, Weather)."""
+    """Lỗi kết nối hoặc dữ liệu trả về từ dịch vụ bên ngoài (Embedding, Reranker, OpenAlex)."""
 
 
 class CalculatorServiceError(ExternalServiceError):
-    """Ngoại lệ khi biểu thức toán học không hợp lệ hoặc mã tiền tệ chưa được hỗ trợ."""
-
-
-class WeatherServiceError(ExternalServiceError):
-    """Ngoại lệ khi không tìm thấy địa điểm hoặc lỗi gọi Open-Meteo."""
-
-
-class NotifyServiceError(ExternalServiceError):
-    """Ngoại lệ khi thiếu thông tin email hoặc vi phạm trạng thái phê duyệt bản nháp."""
+    """Ngoại lệ khi biểu thức toán học không hợp lệ hoặc chứa phép toán không được phép."""

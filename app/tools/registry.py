@@ -1,13 +1,18 @@
-"""ToolRegistry quản lý tập trung các công cụ dùng chung và kiểm soát quyền tối thiểu."""
+"""Sổ đăng ký công cụ (`ToolRegistry`) dùng chung và kiểm soát quyền tối thiểu cho mọi Agent."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Annotated
 
 from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool
+from pydantic import StringConstraints
 
 from app.core.agent_config import Principal
 from app.core.exceptions import ConfigurationError, ToolScopeError
+
+# Kiểu chuỗi bắt buộc khác rỗng dùng chung cho tham số của các công cụ LangChain
+NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 def require_principal(runtime: ToolRuntime[Principal]) -> Principal:

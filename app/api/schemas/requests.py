@@ -2,79 +2,99 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
-from app.core.agent_config import AgentTemplateType, ModelProfile, RoleType
+from app.core.agent_config import AgentTemplateType, ModelProfile, OutputFormat
 
 
 class ChatRequest(BaseModel):
-    """Yêu cầu gửi tin nhắn tới Supervisor Router hoặc chỉ định trực tiếp một YAML Agent."""
+    """Yêu cầu gửi câu hỏi tới Supervisor Router hoặc chỉ định trực tiếp một Agent."""
 
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True)
 
-    message: str = Field(..., min_length=1, description="Câu hỏi hoặc yêu cầu bằng ngôn ngữ tự nhiên.")
+    message: str = Field(
+        ...,
+        min_length=1,
+        validation_alias=AliasChoices("message", "query"),
+        description="Câu hỏi hoặc yêu cầu nghiên cứu bằng ngôn ngữ tự nhiên (chấp nhận khóa `message` hoặc `query`).",
+    )
     thread_id: str | None = Field(
         default=None,
         max_length=255,
-        description="Mã phiên hội thoại ngắn hạn (tối đa 255 ký tự theo chuẩn PostgresSaver).",
+        validation_alias=AliasChoices("thread_id", "session_id"),
+        description="Mã phiên hội thoại (chấp nhận khóa `thread_id` hoặc `session_id`, tối đa 255 ký tự).",
     )
     agent_name: str | None = Field(
         default=None,
-        description="Tùy chọn chỉ định chạy thẳng một Agent cụ thể trong `configs/*.yaml` (bỏ qua phân loại tự động).",
+        description="Tùy chọn chỉ định chạy thẳng một Agent cụ thể (bỏ qua phân loại tự động của Router).",
+    )
+    file_ids: list[str] | None = Field(
+        default=None,
+        description="Danh sách mã `doc_id` hoặc tên tệp cần khoanh vùng phân tích trong kho Qdrant.",
+    )
+    output_format: OutputFormat | None = Field(
+        default=None,
+        description="Định dạng đầu ra mong muốn: `markdown`, `research_report` (9 mục chuẩn) hoặc `concise`.",
     )
 
 
 class ApprovalRequest(BaseModel):
-    """Yêu cầu phê duyệt, chỉnh sửa hoặc từ chối tác vụ đang tạm dừng ở điểm `interrupt()`."""
+    """Yêu cầu phê duyệt, chỉnh sửa hoặc từ chối bản nháp đang tạm dừng ở điểm `interrupt()`."""
 
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, populate_by_name=True)
 
-    thread_id: str = Field(..., min_length=1, max_length=255)
+    thread_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=255,
+        validation_alias=AliasChoices("thread_id", "session_id"),
+    )
     decision: Literal["approve", "edit", "reject"] = Field(default="approve")
     reason: str = Field(default="", description="Lý do từ chối hoặc ghi chú kiểm duyệt.")
-    edited_recipient: str | None = None
-    edited_subject: str | None = None
-    edited_body: str | None = None
+    edited_report: str | None = Field(
+        default=None,
+        description="Nội dung báo cáo đã chỉnh sửa (dùng khi `decision` là `edit`).",
+    )
 
 
 class ChatResponse(BaseModel):
-    """Phản hồi chuẩn hóa từ hệ thống kèm danh sách tác nhân đã điều phối, token và trace."""
+    """Phản hồi chuẩn hóa từ hệ thống kèm mã lượt chạy, tác nhân, token, độ trễ và trace."""
 
+    execution_id: str
     thread_id: str
     user_id: str
-    tenant_id: str
-    role: RoleType
-    status: Literal["completed", "interrupted"]
+    status: Literal["completed", "interrupted", "error"]
     routed_agents: list[str]
+    agent_types: list[str]
     answer: str
+    error: str | None = None
     total_duration_ms: float
     total_tokens: int = 0
     interrupt_payload: dict[str, Any] | None = None
     trace: list[dict[str, Any]]
 
 
-class TextIngestRequest(BaseModel):
-    """Yêu cầu nạp nhanh nội dung văn bản nghiên cứu vào kho tri thức Vector."""
+class AgentConfigCreateRequest(BaseModel):
+    """Yêu cầu tạo và đăng ký Agent mới từ chuỗi YAML hoặc JSON cấu hình (Demo 6)."""
 
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    title: str = Field(..., min_length=1, description="Tên tài liệu (ví dụ `paper_d_rag.md`).")
-    content: str = Field(..., min_length=10, description="Nội dung đầy đủ của tài liệu.")
-
-
-class DynamicAgentRunRequest(BaseModel):
-    """Khởi tạo nóng một Agent mới từ cấu hình JSON/YAML và chạy thử ngay (không cần viết lại code)."""
-
-    config: dict[str, Any] = Field(..., description="Cấu hình Agent theo chuẩn `AgentConfig` / YAML.")
-    query: str = Field(..., min_length=1, description="Câu hỏi chạy thử trên Agent vừa khởi tạo.")
-    register_globally: bool = Field(
-        default=False,
-        description="Nếu đặt true, đăng ký luôn Agent này vào danh sách phục vụ của hệ thống.",
+    yaml_content: str | None = Field(
+        default=None,
+        description="Nội dung cấu hình YAML hoàn chỉnh theo chuẩn `configs/*.yaml`.",
     )
+    config: dict[str, Any] | None = Field(
+        default=None,
+        description="Đối tượng JSON cấu hình Agent (thay thế cho `yaml_content`).",
+    )
+
+    @model_validator(mode="after")
+    def _require_payload(self) -> "AgentConfigCreateRequest":
+        if not (self.yaml_content and self.yaml_content.strip()) and not self.config:
+            raise ValueError("Cần cung cấp `yaml_content` hoặc `config` để khởi tạo Agent.")
+        return self
 
 
 class AgentConfigSummary(BaseModel):
-    """Thông tin tóm tắt của một Agent được nạp từ `configs/*.yaml`."""
+    """Thông tin tóm tắt của một Agent đang hoạt động trong hệ thống."""
 
     name: str
     type: AgentTemplateType
@@ -84,4 +104,3 @@ class AgentConfigSummary(BaseModel):
     planning_enabled: bool
     subagents: list[str]
     include_sources: bool
-    allowed_roles: list[RoleType]

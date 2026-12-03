@@ -1,4 +1,4 @@
-"""AgentFactory & TemplateRegistry — khởi tạo Agent mới chỉ bằng cấu hình YAML/dict (Mục 4.1)."""
+"""Nhà máy `AgentFactory` và `TemplateRegistry` giúp tạo Agent mới từ file YAML hoặc dict."""
 
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from app.core.agent_config import AgentConfig
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConfigurationError
 from app.core.llm_factory import LLMFactory
+from app.memory.checkpointer import create_persistence
 from app.prompts.registry import PromptRegistry
 from app.retrieval.vector_store import KnowledgeBaseManager
 from app.services.hub import ServiceHub
@@ -60,9 +61,10 @@ class TemplateRegistry:
 
 
 def build_default_dependencies(settings: Settings | None = None) -> AgentDependencies:
-    """Tạo bộ phụ thuộc mặc định khi gọi nhanh `AgentFactory.create(config)` độc lập."""
+    """Tạo bộ phụ thuộc kết nối PostgreSQL + Qdrant khi gọi `AgentFactory.create(config)` độc lập."""
     cfg = settings or get_settings()
-    services = ServiceHub(settings=cfg)
+    persistence = create_persistence(cfg.database_url)
+    services = ServiceHub()
     kb = KnowledgeBaseManager(settings=cfg)
     return AgentDependencies(
         llm_factory=LLMFactory(cfg),
@@ -70,6 +72,8 @@ def build_default_dependencies(settings: Settings | None = None) -> AgentDepende
         prompt_registry=PromptRegistry(cfg.prompts_dir),
         services=services,
         knowledge_base=kb,
+        checkpointer=persistence.checkpointer,
+        store=persistence.store,
         workspace_root=cfg.workspace_dir,
     )
 

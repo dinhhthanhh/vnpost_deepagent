@@ -1,4 +1,4 @@
-"""LLMFactory & ModelRegistry đa nhà cung cấp — tách biệt khởi tạo mô hình khỏi logic Agent."""
+"""Khởi tạo mô hình ngôn ngữ (LLM) tập trung qua `init_chat_model` của LangChain 1.5."""
 
 from collections.abc import Callable
 from typing import Any
@@ -10,11 +10,9 @@ from app.core.agent_config import ModelConfig, ModelProfile
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConfigurationError
 
-ModelResolver = Callable[[ModelConfig], BaseChatModel]
-
 
 class LLMFactory:
-    """Nhà máy khởi tạo Chat Model thống nhất qua `init_chat_model` của LangChain 1.5."""
+    """Tạo đối tượng Chat Model cho từng Agent theo cấu hình, tách biệt khỏi nhà cung cấp cụ thể."""
 
     def __init__(
         self,
@@ -24,51 +22,38 @@ class LLMFactory:
     ) -> None:
         self._settings = settings or get_settings()
         self._override_resolver = override_resolver
-        self._registered_models: dict[str, BaseChatModel] = {}
-
-    def register_model(self, alias: str, model: BaseChatModel) -> None:
-        """Đăng ký sẵn một thể hiện mô hình theo bí danh trong ModelRegistry."""
-        self._registered_models[alias] = model
 
     def create(self, model_cfg: ModelConfig | None = None) -> BaseChatModel:
-        """Tạo hoặc lấy Chat Model tương ứng với cấu hình của Agent Template."""
+        """Tạo Chat Model tương ứng với cấu hình của Agent (hỗ trợ ghi đè khi chạy kiểm thử)."""
         cfg = model_cfg or ModelConfig()
-        if cfg.name and cfg.name in self._registered_models:
-            return self._registered_models[cfg.name]
-
         if self._override_resolver is not None:
             return self._override_resolver(cfg.profile)
 
         provider = (cfg.provider or self._settings.llm_provider or "openai").strip().lower()
         raw_name = (cfg.name or "").strip()
-        # Cho phép file YAML mẫu dùng placeholder "your-model" mà vẫn chạy với model cấu hình trong .env
+        # Nếu YAML để trống hoặc ghi "your-model"/"default", tự động lấy tên model mặc định trong .env
         model_name = (
             self._settings.llm_model
             if not raw_name or raw_name in {"your-model", "default"}
             else raw_name
         )
 
-        timeout = (
-            self._settings.llm_timeout
-            if cfg.profile == "fast"
-            else max(self._settings.llm_timeout, 90.0)
-        )
-        effort = (
-            self._settings.llm_reasoning_effort
-            if cfg.profile == "fast"
-            else self._settings.llm_deep_reasoning_effort
-        )
-
+        # Hồ sơ "reasoning" cần thời gian chờ lâu hơn và mức suy luận sâu hơn so với "fast"
+        is_fast = cfg.profile == "fast"
         kwargs: dict[str, Any] = {
             "model_provider": provider,
             "temperature": cfg.temperature,
-            "timeout": timeout,
+            "timeout": self._settings.llm_timeout if is_fast else max(self._settings.llm_timeout, 90.0),
             "max_retries": self._settings.llm_max_retries,
         }
         if provider == "openai":
             kwargs["base_url"] = cfg.base_url or self._settings.llm_base_url
             kwargs["api_key"] = self._settings.llm_api_key.get_secret_value()
-            kwargs["reasoning_effort"] = effort
+            kwargs["reasoning_effort"] = (
+                self._settings.llm_reasoning_effort
+                if is_fast
+                else self._settings.llm_deep_reasoning_effort
+            )
 
         try:
             return init_chat_model(model_name, **kwargs)
@@ -78,5 +63,5 @@ class LLMFactory:
             ) from exc
 
     def for_profile(self, profile: ModelProfile = "fast") -> BaseChatModel:
-        """Lấy nhanh mô hình theo hồ sơ tốc độ (`fast`) hoặc suy luận sâu (`reasoning`)."""
+        """Lấy nhanh mô hình theo hồ sơ trả lời nhanh (`fast`) hoặc suy luận sâu (`reasoning`)."""
         return self.create(ModelConfig(profile=profile))

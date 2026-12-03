@@ -1,16 +1,11 @@
-"""Các điểm cuối hội thoại chính: `/health`, `/chat`, `/chat/stream` (SSE) và `/chat/approve` (HITL)."""
+"""Các điểm cuối hội thoại chính: `/health`, `/chat` và `/chat/approve` (phê duyệt HITL)."""
 
-import json
-from collections.abc import Iterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
 from langchain.messages import HumanMessage
-from langchain_core.messages import AIMessageChunk
 from langchain_core.runnables import RunnableConfig
-from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 from app.api.auth import resolve_principal
@@ -18,20 +13,14 @@ from app.api.runtime import FrameworkRuntime
 from app.api.schemas.requests import ApprovalRequest, ChatRequest, ChatResponse
 from app.core.agent_config import Principal
 from app.core.logger import TraceCallback
+from app.memory.checkpointer import has_pending_interrupt
 
 chat_router = APIRouter(tags=["Chat & Supervisor Orchestration"])
 
 
 def get_runtime(request: Request) -> FrameworkRuntime:
-    """Lấy thể hiện `FrameworkRuntime` gắn trên `app.state`."""
+    """Lấy đối tượng `FrameworkRuntime` dùng chung gắn trên `app.state`."""
     return request.app.state.runtime
-
-
-def _has_pending_interrupt(graph: CompiledStateGraph[Any, Any, Any, Any], thread_id: str) -> bool:
-    snapshot = graph.get_state({"configurable": {"thread_id": thread_id}}, subgraphs=True)
-    return bool(
-        snapshot.interrupts or any(getattr(task, "interrupts", ()) for task in snapshot.tasks)
-    )
 
 
 def _extract_routed_agents(result: dict[str, Any]) -> list[str]:
@@ -43,10 +32,6 @@ def _extract_routed_agents(result: dict[str, Any]) -> list[str]:
     ]
 
 
-def _format_sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-
 def _make_run_config(
     thread_id: str,
     principal: Principal,
@@ -54,11 +39,7 @@ def _make_run_config(
 ) -> RunnableConfig:
     return {
         "configurable": {"thread_id": thread_id},
-        "metadata": {
-            "user_id": principal.user_id,
-            "tenant_id": principal.tenant_id,
-            "role": principal.role,
-        },
+        "metadata": {"user_id": principal.user_id},
         "callbacks": [tracer],
     }
 
@@ -67,16 +48,23 @@ def _build_chat_response(
     *,
     thread_id: str,
     principal: Principal,
+    runtime: FrameworkRuntime,
     result: dict[str, Any],
     tracer: TraceCallback,
 ) -> ChatResponse:
     routed_agents = _extract_routed_agents(result)
+    agent_types = [
+        runtime.agents[name].config.type for name in routed_agents if name in runtime.agents
+    ]
     interrupts = result.get("__interrupt__") or ()
+    status: Literal["completed", "interrupted", "error"] = "completed"
+    payload: dict[str, Any] | None = None
+    answer = str(result.get("final_answer", ""))
+
     if interrupts:
         first = interrupts[0]
         raw_payload = first.value if hasattr(first, "value") else first
         payload = raw_payload if isinstance(raw_payload, dict) else {"value": raw_payload}
-        draft = payload.get("draft", {}) if isinstance(payload.get("draft"), dict) else {}
         tracer.steps.append(
             {
                 "step": len(tracer.steps) + 1,
@@ -87,40 +75,26 @@ def _build_chat_response(
                 "output": payload,
             }
         )
-        if draft:
-            answer = (
-                f"Đã soạn bản nháp email `{draft.get('draft_id', '')}` gửi tới "
-                f'`{draft.get("recipient", "")}` với tiêu đề "{draft.get("subject", "")}". '
-                "Phiên đang tạm dừng chờ duyệt (`approve` / `edit` / `reject`) qua `/chat/approve`."
-            )
-        else:
-            answer = "Phiên đang tạm dừng chờ con người kiểm duyệt qua `/chat/approve`."
-
-        return ChatResponse(
-            thread_id=thread_id,
-            user_id=principal.user_id,
-            tenant_id=principal.tenant_id,
-            role=principal.role,
-            status="interrupted",
-            routed_agents=routed_agents,
-            answer=answer,
-            total_duration_ms=tracer.total_ms(),
-            total_tokens=tracer.total_tokens,
-            interrupt_payload=payload,
-            trace=tracer.steps,
+        status = "interrupted"
+        sources = payload.get("sources") or []
+        source_note = f" (nguồn: {', '.join(sources)})" if sources else ""
+        answer = (
+            f"Đã hoàn thành bản nháp phân tích{source_note}. "
+            "Phiên đang tạm dừng chờ xác nhận (`approve` / `edit` / `reject`) qua `/chat/approve`."
         )
 
     return ChatResponse(
+        execution_id=f"exec-{uuid4().hex[:12]}",
         thread_id=thread_id,
         user_id=principal.user_id,
-        tenant_id=principal.tenant_id,
-        role=principal.role,
-        status="completed",
+        status=status,
         routed_agents=routed_agents,
-        answer=str(result.get("final_answer", "")),
+        agent_types=agent_types,
+        answer=answer,
+        error=None,
         total_duration_ms=tracer.total_ms(),
         total_tokens=tracer.total_tokens,
-        interrupt_payload=None,
+        interrupt_payload=payload,
         trace=tracer.steps,
     )
 
@@ -132,7 +106,6 @@ def health_check(runtime: Annotated[FrameworkRuntime, Depends(get_runtime)]) -> 
         "status": "ok",
         "llm_model": runtime.settings.llm_model,
         "llm_base_url": runtime.settings.llm_base_url,
-        "embedding_provider": runtime.settings.embedding_provider,
         "reranker_enabled": runtime.settings.reranker_enabled,
         "persistence": runtime.persistence_backend,
         "indexed_documents": runtime.knowledge_base.document_count,
@@ -155,7 +128,7 @@ def chat_endpoint(
 
     graph = runtime.get_supervisor_graph()
     thread_id = req.thread_id or f"thread-{uuid4().hex[:8]}"
-    if _has_pending_interrupt(graph, thread_id):
+    if has_pending_interrupt(graph, thread_id):
         raise HTTPException(
             status_code=409,
             detail=(
@@ -170,79 +143,18 @@ def chat_endpoint(
             "messages": [HumanMessage(content=req.message)],
             "principal": principal,
             "target_agent": req.agent_name,
+            "file_ids": req.file_ids,
+            "output_format": req.output_format,
         },
         config=_make_run_config(thread_id, principal, tracer),
     )
     return _build_chat_response(
         thread_id=thread_id,
         principal=principal,
+        runtime=runtime,
         result=result,
         tracer=tracer,
     )
-
-
-@chat_router.post("/chat/stream")
-def chat_stream_endpoint(
-    req: ChatRequest,
-    principal: Annotated[Principal, Depends(resolve_principal)],
-    runtime: Annotated[FrameworkRuntime, Depends(get_runtime)],
-) -> StreamingResponse:
-    """Phát luồng tiến trình điều phối và từng token phản hồi theo chuẩn Server-Sent Events (SSE)."""
-    graph = runtime.get_supervisor_graph()
-    thread_id = req.thread_id or f"thread-{uuid4().hex[:8]}"
-    if _has_pending_interrupt(graph, thread_id):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Phiên '{thread_id}' đang tạm dừng chờ phê duyệt qua `/chat/approve`.",
-        )
-
-    tracer = TraceCallback()
-    run_cfg = _make_run_config(thread_id, principal, tracer)
-
-    def _event_generator() -> Iterator[str]:
-        for mode, chunk in graph.stream(
-            {
-                "messages": [HumanMessage(content=req.message)],
-                "principal": principal,
-                "target_agent": req.agent_name,
-            },
-            config=run_cfg,
-            stream_mode=["updates", "messages"],
-        ):
-            if mode == "messages":
-                msg, meta = chunk
-                node_name = (meta or {}).get("langgraph_node", "")
-                if isinstance(msg, AIMessageChunk) and msg.text and node_name != "router":
-                    yield _format_sse("token", {"node": node_name, "delta": msg.text})
-                continue
-
-            if "__interrupt__" in chunk:
-                first = chunk["__interrupt__"][0]
-                payload = first.value if hasattr(first, "value") else first
-                yield _format_sse("interrupt", {"thread_id": thread_id, "data": payload})
-                continue
-
-            for node_name, update in chunk.items():
-                summary: dict[str, Any] = {"node": node_name}
-                if isinstance(update, dict):
-                    if update.get("plan") is not None and hasattr(update["plan"], "model_dump"):
-                        summary["plan"] = update["plan"].model_dump()
-                    if update.get("agent_outputs"):
-                        summary["agent_outputs"] = update["agent_outputs"]
-                    if update.get("final_answer"):
-                        summary["final_answer"] = update["final_answer"]
-                yield _format_sse("node_update", summary)
-
-        yield _format_sse(
-            "done",
-            {
-                "thread_id": thread_id,
-                "total_duration_ms": tracer.total_ms(),
-                "total_tokens": tracer.total_tokens,
-            },
-        )
-
-    return StreamingResponse(_event_generator(), media_type="text/event-stream")
 
 
 @chat_router.post("/chat/approve", response_model=ChatResponse)
@@ -251,18 +163,9 @@ def approve_hitl_endpoint(
     principal: Annotated[Principal, Depends(resolve_principal)],
     runtime: Annotated[FrameworkRuntime, Depends(get_runtime)],
 ) -> ChatResponse:
-    """Kiểm tra thẩm quyền độc lập và tiếp tục phiên đang chờ duyệt qua `Command(resume=...)`."""
-    if not principal.can_approve_hitl:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Vai trò '{principal.role}' không có thẩm quyền phê duyệt HITL. "
-                "Chỉ nhân viên vận hành (operator) hoặc quản lý (manager) mới được phép duyệt."
-            ),
-        )
-
+    """Tiếp tục phiên đang tạm dừng chờ duyệt báo cáo thông qua `Command(resume=...)`."""
     graph = runtime.get_supervisor_graph()
-    if not _has_pending_interrupt(graph, req.thread_id):
+    if not has_pending_interrupt(graph, req.thread_id):
         raise HTTPException(
             status_code=400,
             detail=f"Phiên '{req.thread_id}' hiện không có tác vụ nào đang chờ phê duyệt.",
@@ -274,9 +177,7 @@ def approve_hitl_endpoint(
             resume={
                 "decision": req.decision,
                 "reason": req.reason,
-                "edited_recipient": req.edited_recipient,
-                "edited_subject": req.edited_subject,
-                "edited_body": req.edited_body,
+                "edited_report": req.edited_report,
                 "approver": principal,
             }
         ),
@@ -285,6 +186,7 @@ def approve_hitl_endpoint(
     return _build_chat_response(
         thread_id=req.thread_id,
         principal=principal,
+        runtime=runtime,
         result=result,
         tracer=tracer,
     )

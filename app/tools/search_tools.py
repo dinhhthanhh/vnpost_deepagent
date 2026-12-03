@@ -1,19 +1,17 @@
-"""Công cụ tìm kiếm thông tin mở (`web_search`) và tra cứu thời tiết (`get_weather_forecast`)."""
+"""Công cụ tìm kiếm công trình học thuật qua OpenAlex API (`web_search`)."""
 
 from typing import Annotated
 
 from langchain.tools import ToolRuntime, tool
-from pydantic import Field, StringConstraints
+from pydantic import Field
 
 from app.core.agent_config import Principal
 from app.services.hub import ServiceHub, format_tool_json
-from app.tools.registry import ToolEntry, require_principal
-
-NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+from app.tools.registry import NonEmptyStr, ToolEntry, require_principal
 
 
 def build_search_and_api_tools(services: ServiceHub) -> tuple[ToolEntry, ...]:
-    """Khởi tạo bộ công cụ tìm kiếm học thuật/web và gọi API thời tiết Open-Meteo."""
+    """Khởi tạo công cụ tìm kiếm học thuật bên ngoài (`web_search`)."""
 
     @tool
     def web_search(
@@ -27,28 +25,9 @@ def build_search_and_api_tools(services: ServiceHub) -> tuple[ToolEntry, ...]:
             Field(ge=1, le=8, description="Số lượng kết quả tối đa cần lấy."),
         ] = 4,
     ) -> str:
-        """Tìm kiếm công trình học thuật và tài liệu tham khảo bên ngoài."""
+        """Tìm kiếm công trình học thuật và tài liệu tham khảo bên ngoài qua OpenAlex."""
         require_principal(runtime)
         hits = services.search.search(query, max_results=max_results)
         return format_tool_json({"query": query, "results": hits})
 
-    @tool
-    def get_weather_forecast(
-        city: Annotated[
-            NonEmptyStr,
-            Field(description='Tên thành phố cần xem thời tiết, ví dụ "Hà Nội", "Đà Nẵng".'),
-        ],
-        runtime: ToolRuntime[Principal],
-        days: Annotated[
-            int,
-            Field(ge=1, le=7, description="Số ngày dự báo từ hôm nay (từ 1 đến 7 ngày)."),
-        ] = 3,
-    ) -> str:
-        """Tra cứu thời tiết hiện tại và dự báo nhiều ngày thực tế từ Open-Meteo."""
-        require_principal(runtime)
-        return format_tool_json(services.weather.forecast(city, days=days))
-
-    return (
-        ToolEntry(tool=web_search, required_scope="search:read"),
-        ToolEntry(tool=get_weather_forecast, required_scope="weather:read"),
-    )
+    return (ToolEntry(tool=web_search, required_scope="search:read"),)

@@ -16,8 +16,8 @@ from langgraph.store.base import BaseStore
 
 from app.agents.base_agent import BaseAgent
 from app.core.agent_config import Principal
+from app.core.exceptions import ConfigurationError
 from app.core.middleware import redact_sensitive_text
-from app.memory.checkpointer import create_memory_store
 
 MEMORY_TRIGGERS = (
     "hãy nhớ",
@@ -57,12 +57,14 @@ class MemoryAgent(BaseAgent):
         store: BaseStore | None,
     ) -> CompiledStateGraph[Any, Any, Any, Any]:
         model = self.deps.llm_factory.create(self.config.model)
-        active_store = store or self.deps.store or create_memory_store()
+        active_store = store or self.deps.store
+        if active_store is None:
+            raise ConfigurationError("MemoryAgent yêu cầu BaseStore (PostgresStore) hợp lệ.")
         base_prompt = self._resolve_system_prompt("prompts/memory_agent.txt")
 
         def recall_and_store_node(state: MemoryAgentState) -> dict[str, Any]:
-            principal = state.get("principal") or Principal(user_id="default_user", role="customer")
-            namespace = ("user_memories", principal.tenant_id, principal.user_id)
+            principal = state.get("principal") or Principal(user_id="researcher_01")
+            namespace = ("user_memories", principal.user_id)
             raw_q = state.get("user_query", "").strip()
             if not raw_q and state.get("messages"):
                 last = state["messages"][-1]

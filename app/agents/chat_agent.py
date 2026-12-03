@@ -13,7 +13,7 @@ from app.core.middleware import build_agent_middlewares
 
 
 class BasicChatAgent(BaseAgent):
-    """Chatbot hội thoại nhiều lượt có System Prompt, Streaming, PII Guard và History Memory."""
+    """Trợ lý trò chuyện nhiều lượt có che thông tin nhạy cảm (PII) và ghi nhớ ngữ cảnh phiên."""
 
     def _compile_graph(
         self,

@@ -1,4 +1,4 @@
-"""Giao diện trừu tượng `BaseAgent` thống nhất cho toàn bộ các Agent Template (Mục 4.1)."""
+"""Lớp nền `BaseAgent` thống nhất vòng đời khởi tạo, chạy, tiếp tục duyệt và kiểm tra trạng thái cho mọi Agent."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -16,7 +16,7 @@ from langgraph.types import Command
 from app.core.agent_config import AgentConfig, Principal
 from app.core.llm_factory import LLMFactory
 from app.core.logger import TraceCallback
-from app.memory.checkpointer import create_memory_checkpointer, create_memory_store
+from app.memory.checkpointer import snapshot_has_interrupt
 from app.prompts.registry import PromptRegistry
 from app.retrieval.vector_store import KnowledgeBaseManager
 from app.services.hub import ServiceHub
@@ -68,12 +68,12 @@ class BaseAgent(ABC):
     def _resolve_checkpointer(self, *, attach_checkpointer: bool) -> BaseCheckpointSaver | None:
         if not attach_checkpointer or not self.config.memory.enabled or self.config.memory.checkpointer == "none":
             return None
-        return self.deps.checkpointer or create_memory_checkpointer()
+        return self.deps.checkpointer
 
     def _resolve_store(self) -> BaseStore | None:
         if not self.config.memory.long_term_store:
             return None
-        return self.deps.store or create_memory_store()
+        return self.deps.store
 
     def _resolve_system_prompt(self, default_prompt: str = "") -> str:
         return self.deps.prompt_registry.resolve(
@@ -116,7 +116,7 @@ class BaseAgent(ABC):
     ) -> AgentRunResult:
         """Thực thi một lượt yêu cầu trên Agent và chuẩn hóa đầu ra kèm Trace."""
         graph = self.build(attach_checkpointer=True)
-        principal = context or Principal(user_id="default_user", role="operator")
+        principal = context or Principal(user_id="researcher_01")
         tid = thread_id or f"thread-{uuid4().hex[:8]}"
         tracer = TraceCallback()
         run_cfg: RunnableConfig = {
@@ -148,7 +148,7 @@ class BaseAgent(ABC):
     ) -> AgentRunResult:
         """Tiếp tục phiên Agent đang tạm dừng ở điểm `interrupt()` qua `Command(resume=...)`."""
         graph = self.build(attach_checkpointer=True)
-        principal = context or Principal(user_id="default_operator", role="operator")
+        principal = context or Principal(user_id="researcher_01")
         tracer = TraceCallback()
         run_cfg: RunnableConfig = {
             "configurable": {"thread_id": thread_id},
@@ -162,21 +162,24 @@ class BaseAgent(ABC):
         return self._format_result(tid=thread_id, raw=raw, tracer=tracer)
 
     def get_state(self, thread_id: str) -> dict[str, Any]:
-        """Truy xuất trạng thái lưu trữ hiện tại của phiên `thread_id` từ Checkpointer."""
+        """Xem trạng thái đã lưu của phiên `thread_id` (số tin nhắn, bước kế tiếp và cờ chờ duyệt)."""
         if not self.config.memory.enabled or self.config.memory.checkpointer == "none":
-            return {"thread_id": thread_id, "values": {}, "next": [], "has_interrupt": False}
+            return {
+                "thread_id": thread_id,
+                "agent_name": self.config.name,
+                "message_count": 0,
+                "next": [],
+                "has_interrupt": False,
+            }
         graph = self.build(attach_checkpointer=True)
+        # Bắt buộc truyền subgraphs=True để phát hiện điểm dừng interrupt() nằm bên trong đồ thị con
         snap = graph.get_state({"configurable": {"thread_id": thread_id}}, subgraphs=True)
-        has_interrupt = bool(
-            snap.interrupts or any(getattr(t, "interrupts", ()) for t in snap.tasks)
-        )
-        msg_count = len((snap.values or {}).get("messages", []))
         return {
             "thread_id": thread_id,
             "agent_name": self.config.name,
-            "message_count": msg_count,
+            "message_count": len((snap.values or {}).get("messages", [])),
             "next": list(snap.next),
-            "has_interrupt": has_interrupt,
+            "has_interrupt": snapshot_has_interrupt(snap),
         }
 
     def _format_result(
@@ -190,32 +193,25 @@ class BaseAgent(ABC):
         if interrupts:
             first = interrupts[0]
             val = first.value if hasattr(first, "value") else first
-            payload = val if isinstance(val, dict) else {"value": val}
-            return AgentRunResult(
-                agent_name=self.config.name,
-                agent_type=self.config.type,
-                thread_id=tid,
-                status="interrupted",
-                answer="Phiên thực thi đang tạm dừng chờ con người phê duyệt (Human-in-the-loop).",
-                duration_ms=tracer.total_ms(),
-                total_tokens=tracer.total_tokens,
-                interrupt_payload=payload,
-                trace=tracer.steps,
-            )
-
-        answer = str(raw.get("final_answer") or "")
-        if not answer and raw.get("messages"):
-            last = raw["messages"][-1]
-            answer = last.text if hasattr(last, "text") else str(last.content)
+            status = "interrupted"
+            payload: dict[str, Any] | None = val if isinstance(val, dict) else {"value": val}
+            answer = "Phiên thực thi đang tạm dừng chờ con người phê duyệt (Human-in-the-loop)."
+        else:
+            status = "completed"
+            payload = None
+            answer = str(raw.get("final_answer") or "")
+            if not answer and raw.get("messages"):
+                last = raw["messages"][-1]
+                answer = last.text if hasattr(last, "text") else str(last.content)
 
         return AgentRunResult(
             agent_name=self.config.name,
             agent_type=self.config.type,
             thread_id=tid,
-            status="completed",
+            status=status,
             answer=answer,
             duration_ms=tracer.total_ms(),
             total_tokens=tracer.total_tokens,
-            interrupt_payload=None,
+            interrupt_payload=payload,
             trace=tracer.steps,
         )

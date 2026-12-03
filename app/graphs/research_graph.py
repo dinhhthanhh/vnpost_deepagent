@@ -35,7 +35,7 @@ BUILTIN_SUBAGENT_PROFILES: dict[str, SubagentSpecConfig] = {
         tools=["document_search", "calculator"],
         read_scopes=["documents:read", "calculator:read"],
         mode="isolated",
-        max_steps=5,
+        max_steps=10,
     ),
     "reviewer": SubagentSpecConfig(
         name="reviewer",
@@ -47,30 +47,6 @@ BUILTIN_SUBAGENT_PROFILES: dict[str, SubagentSpecConfig] = {
         ),
         tools=["document_search", "web_search"],
         read_scopes=["documents:read", "search:read"],
-        mode="isolated",
-        max_steps=4,
-    ),
-    "weather_researcher": SubagentSpecConfig(
-        name="weather_researcher",
-        description="Thu thập dự báo thời tiết thực tế từng ngày cho điểm đến công tác từ Open-Meteo.",
-        prompt=(
-            "Bạn là chuyên viên tra cứu thời tiết.\n"
-            "Luôn gọi `get_weather_forecast` để lấy số liệu thực tế theo thành phố và số ngày yêu cầu."
-        ),
-        tools=["get_weather_forecast"],
-        read_scopes=["weather:read"],
-        mode="isolated",
-        max_steps=3,
-    ),
-    "budget_researcher": SubagentSpecConfig(
-        name="budget_researcher",
-        description="Tính toán chính xác dự toán chi phí, thuế và quy đổi ngoại tệ chuyến công tác.",
-        prompt=(
-            "Bạn là chuyên viên dự toán ngân sách.\n"
-            "Luôn gọi `calculator` hoặc `convert_currency` cho mọi phép tính chi phí và thuế."
-        ),
-        tools=["calculator", "convert_currency"],
-        read_scopes=["calculator:read"],
         mode="isolated",
         max_steps=4,
     ),

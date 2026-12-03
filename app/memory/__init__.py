@@ -1,15 +1,13 @@
-"""Conversation checkpointing and cross-thread long-term memory stores."""
+"""Conversation checkpointing and cross-thread long-term memory stores (PostgreSQL)."""
 
 from app.memory.checkpointer import (
     PersistenceManager,
-    create_memory_checkpointer,
-    create_memory_store,
+    build_checkpoint_serializer,
     create_persistence,
 )
 
 __all__ = [
     "PersistenceManager",
-    "create_memory_checkpointer",
-    "create_memory_store",
+    "build_checkpoint_serializer",
     "create_persistence",
 ]

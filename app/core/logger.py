@@ -1,8 +1,6 @@
-"""Nhật ký hệ thống (Structured Logging) và bộ thu thập Trace/Token/Latency cho thực nghiệm."""
+"""Thu thập nhật ký thực thi từng bước (node, middleware, LLM, tool, token và thời gian) trả về API."""
 
 import json
-import logging
-import os
 import threading
 import time
 from typing import Any
@@ -26,27 +24,13 @@ TRACED_GRAPH_NODES = frozenset(
     }
 )
 
-
-def get_logger(name: str = "agent_framework") -> logging.Logger:
-    """Khởi tạo logger chuẩn hóa cho toàn bộ nền tảng."""
-    logger = logging.getLogger(name)
-    if not logger.handlers:
-        handler = logging.StreamHandler()
-        formatter = logging.Formatter(
-            fmt="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
-        handler.setFormatter(formatter)
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-    return logger
-
-
-def configure_langsmith_env(*, enabled: bool, project: str) -> None:
-    """Kích hoạt biến môi trường LangSmith Tracing khi được bật trong Settings."""
-    if enabled:
-        os.environ.setdefault("LANGCHAIN_TRACING_V2", "true")
-        os.environ.setdefault("LANGCHAIN_PROJECT", project)
+_TRACED_MIDDLEWARE_PREFIXES = (
+    "PIIMiddleware",
+    "SummarizationMiddleware",
+    "TodoListMiddleware",
+    "ToolCallLimitMiddleware",
+    "ModelCallLimitMiddleware",
+)
 
 
 def _parse_json_safe(value: Any) -> Any:
@@ -59,7 +43,7 @@ def _parse_json_safe(value: Any) -> Any:
 
 
 class TraceCallback(BaseCallbackHandler):
-    """Thu thập nhật ký từng bước (Node, Middleware, LLM, Tool, Token usage, Latency)."""
+    """Callback lắng nghe các bước chạy LangChain/LangGraph để đóng gói thành trường `trace` của API."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -71,14 +55,15 @@ class TraceCallback(BaseCallbackHandler):
         self.steps: list[dict[str, Any]] = []
         self.input_tokens: int = 0
         self.output_tokens: int = 0
-        self.llm_calls: int = 0
-        self.tool_calls_count: int = 0
-        self.tool_errors_count: int = 0
 
     @property
     def total_tokens(self) -> int:
-        """Tổng số token tiêu thụ trong toàn bộ lượt thực thi."""
+        """Tổng số token đầu vào + đầu ra đã tiêu thụ trong lượt gọi hiện tại."""
         return self.input_tokens + self.output_tokens
+
+    def total_ms(self) -> float:
+        """Tổng thời gian xử lý tính từ lúc khởi tạo callback (đơn vị mili-giây)."""
+        return round((time.perf_counter() - self._t0) * 1000, 2)
 
     def _append(self, item: dict[str, Any]) -> dict[str, Any]:
         step = {"step": len(self.steps) + 1, **item}
@@ -95,6 +80,7 @@ class TraceCallback(BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         node = (metadata or {}).get("langgraph_node")
+        # Chỉ ghi nhận sự kiện cấp node thật sự (bỏ qua các chain con sinh ra bên trong cùng node)
         if not node or kwargs.get("name") != node:
             return
         if node in TRACED_GRAPH_NODES or "Middleware" in node or node == "tools":
@@ -120,6 +106,7 @@ class TraceCallback(BaseCallbackHandler):
                     plan = outputs["plan"]
                     info["output"] = plan.model_dump() if hasattr(plan, "model_dump") else str(plan)
                 elif node == "synthesize" and "final_answer" in outputs:
+                    # Nếu trong bước synthesize có gọi LLM thì là gộp nhiều agent, ngược lại là đi thẳng
                     used_llm = any(s.get("node") == "synthesize" for s in self.steps)
                     info["mode"] = "llm_merge" if used_llm else "pass_through"
                 elif node == "verify" and "verification" in outputs:
@@ -131,7 +118,7 @@ class TraceCallback(BaseCallbackHandler):
                 return
 
             msgs = outputs.get("messages") or []
-            if node.startswith(("PIIMiddleware", "SummarizationMiddleware", "TodoListMiddleware")) and msgs or node.startswith(("ToolCallLimitMiddleware", "ModelCallLimitMiddleware")) and msgs:
+            if node.startswith(_TRACED_MIDDLEWARE_PREFIXES) and msgs:
                 self._append(
                     {
                         "type": "middleware",
@@ -144,7 +131,6 @@ class TraceCallback(BaseCallbackHandler):
             elif node == "tools":
                 for msg in msgs:
                     if isinstance(msg, ToolMessage) and msg.status == "error":
-                        self.tool_errors_count += 1
                         self._append(
                             {
                                 "type": "middleware",
@@ -166,9 +152,10 @@ class TraceCallback(BaseCallbackHandler):
     ) -> None:
         name = (metadata or {}).get("ls_model_name") or "llm"
         node = (metadata or {}).get("langgraph_node") or ""
-        prompt_chars = sum(len(str(getattr(m, "content", ""))) for batch in (messages or []) for m in batch)
+        prompt_chars = sum(
+            len(str(getattr(m, "content", ""))) for batch in (messages or []) for m in batch
+        )
         with self._lock:
-            self.llm_calls += 1
             self._starts[run_id] = time.perf_counter()
             entry: dict[str, Any] = {"type": "llm", "name": name, "_prompt_chars": prompt_chars}
             if node:
@@ -188,9 +175,12 @@ class TraceCallback(BaseCallbackHandler):
             if not step:
                 return
             prompt_chars = int(step.pop("_prompt_chars", 0))
+            # Một số model không trả usage_metadata -> ước lượng sơ bộ theo quy tắc ~4 ký tự / token
             in_tok = int(usage.get("input_tokens") or max(1, prompt_chars // 4))
             out_text = msg.text if (msg and hasattr(msg, "text")) else ""
-            out_tok = int(usage.get("output_tokens") or max(1, (len(out_text) + len(str(calls))) // 4))
+            out_tok = int(
+                usage.get("output_tokens") or max(1, (len(out_text) + len(str(calls))) // 4)
+            )
             self.input_tokens += in_tok
             self.output_tokens += out_tok
 
@@ -213,13 +203,13 @@ class TraceCallback(BaseCallbackHandler):
         inputs: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
+        # Ẩn tham số nội bộ `runtime` (ToolRuntime) khỏi nhật ký đầu ra cho dễ đọc
         args = (
             {k: v for k, v in inputs.items() if k != "runtime"}
             if isinstance(inputs, dict)
             else _parse_json_safe(input_str)
         )
         with self._lock:
-            self.tool_calls_count += 1
             self._starts[run_id] = time.perf_counter()
             self._by_run[run_id] = self._append(
                 {"type": "tool", "name": serialized.get("name", "tool"), "args": args}
@@ -239,7 +229,6 @@ class TraceCallback(BaseCallbackHandler):
 
     def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         with self._lock:
-            self.tool_errors_count += 1
             step = self._by_run.get(run_id)
             if step:
                 step["duration_ms"] = round(
@@ -247,7 +236,3 @@ class TraceCallback(BaseCallbackHandler):
                 )
                 step["status"] = "error"
                 step["error"] = f"{type(error).__name__}: {error}"
-
-    def total_ms(self) -> float:
-        """Tổng độ trễ thực thi từ đầu lượt gọi (ms)."""
-        return round((time.perf_counter() - self._t0) * 1000, 2)

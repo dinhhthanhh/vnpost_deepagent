@@ -16,7 +16,9 @@ from app.graphs.research_graph import resolve_subagents
 
 
 def build_fs_permissions(writable_paths: Sequence[str]) -> list[FilesystemPermission]:
-    """Khóa quyền ghi hệ thống tệp ảo theo quy tắc khớp đầu tiên: chỉ cho ghi đúng vùng cho phép."""
+    """Khóa quyền ghi trên thư mục ảo: chỉ cho phép ghi vào các đường dẫn được cấp, chặn phần còn lại."""
+    # Deep Agents đánh giá quyền theo nguyên tắc khớp đầu tiên (first-match-wins),
+    # nên các quy tắc "allow" phải đứng trước quy tắc "deny /**".
     rules: list[FilesystemPermission] = []
     if writable_paths:
         rules.append(

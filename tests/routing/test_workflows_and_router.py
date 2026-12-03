@@ -3,6 +3,7 @@
 import json
 
 from langchain.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.agents.agent_factory import AgentFactory
@@ -11,18 +12,18 @@ from app.core.config import PROJECT_ROOT
 from app.core.logger import TraceCallback
 from app.graphs.document_graph import build_document_analysis_graph
 from app.graphs.router_graph import build_supervisor_router_graph, classify_request_with_router
-from app.memory.checkpointer import create_memory_checkpointer
+from app.memory.checkpointer import build_checkpoint_serializer
 from tests.conftest import ScriptedChatModel, make_offline_kb, make_test_dependencies
 
 
 def test_document_workflow_verify_retry_and_human_approval_interrupt() -> None:
-    """Document Workflow tự động thử lại khi thiếu trích dẫn và hỗ trợ tạm dừng `interrupt()` duyệt báo cáo."""
+    """Document Workflow tự động thử lại khi thiếu trích dẫn và tạm dừng `interrupt()` chờ duyệt báo cáo."""
     kb = make_offline_kb(preload=True)
     call_counter = {"analyze": 0}
 
     def _responder(messages: list, tool_names: list[str]) -> AIMessage:
         call_counter["analyze"] += 1
-        # Lần đầu cố tình không trả kèm nhãn [Nguồn: ...] để kích hoạt nhánh retry ở nút verify
+        # Lần đầu cố tình thiếu nhãn [Nguồn: ...] để kích hoạt nhánh retry ở nút verify
         if call_counter["analyze"] <= 2:
             return AIMessage(content="Bản nháp lần 1 chưa đính kèm nguồn.")
         return AIMessage(
@@ -34,7 +35,7 @@ def test_document_workflow_verify_retry_and_human_approval_interrupt() -> None:
         )
 
     model = ScriptedChatModel(responder=_responder)
-    cp = create_memory_checkpointer()
+    cp = InMemorySaver(serde=build_checkpoint_serializer())
     wf = build_document_analysis_graph(
         model=model,
         knowledge_base=kb,
@@ -51,6 +52,7 @@ def test_document_workflow_verify_retry_and_human_approval_interrupt() -> None:
     )
     assert "__interrupt__" in paused
     assert paused["retry_count"] == 1
+    assert paused["__interrupt__"][0].value["type"] == "report_approval"
 
     resumed = wf.invoke(Command(resume={"decision": "approve"}), config=cfg)
     assert "94.2%" in resumed["final_answer"]
@@ -67,49 +69,41 @@ def test_supervisor_single_passthrough_parallel_send_and_clarification() -> None
         agents=agents,
         router_model=deps.llm_factory.for_profile("fast"),
         router_prompt=router_prompt,
-        checkpointer=create_memory_checkpointer(),
+        checkpointer=InMemorySaver(serde=build_checkpoint_serializer()),
     )
-    operator = Principal(user_id="op_01", tenant_id="vnpost_hn", role="operator")
+    user = Principal(user_id="researcher_01")
 
     # 1. Đơn tác vụ -> synthesize ở chế độ pass_through
     t1 = TraceCallback()
     single = graph.invoke(
-        {"messages": [HumanMessage(content="Thời tiết Hà Nội hôm nay thế nào?")], "principal": operator},
+        {"messages": [HumanMessage(content="Tính 125 * 48 giúp tôi")], "principal": user},
         config={"configurable": {"thread_id": "sup-single"}, "callbacks": [t1]},
     )
-    assert "Hà Nội" in single["final_answer"]
+    assert "6,000" in single["final_answer"]
     synth = [s for s in t1.steps if s.get("type") == "node" and s.get("name") == "synthesize"]
     assert synth[0]["mode"] == "pass_through"
 
-    # 2. Đa tác vụ song song + giữ ngữ cảnh lượt 2
-    multi_cfg = {"configurable": {"thread_id": "sup-multi"}}
+    # 2. Đa tác vụ song song (tính toán + tìm bài báo OpenAlex)
     t2 = TraceCallback()
-    turn_1 = graph.invoke(
+    multi = graph.invoke(
         {
             "messages": [
-                HumanMessage(
-                    content="Xem thời tiết Đà Nẵng hôm nay và tính tổng tiền 4 vé 1.850.000đ cộng 10% thuế"
-                )
+                HumanMessage(content="Tính 125 * 48 và tìm bài báo về GraphRAG giúp tôi")
             ],
-            "principal": operator,
+            "principal": user,
         },
-        config={**multi_cfg, "callbacks": [t2]},
+        config={"configurable": {"thread_id": "sup-multi"}, "callbacks": [t2]},
     )
-    assert len(turn_1["agent_outputs"]) == 2
-    assert "8,140,000" in turn_1["final_answer"]
+    assert len(multi["agent_outputs"]) == 2
+    assert "6,000" in multi["final_answer"]
+    assert "GraphRAG" in multi["final_answer"]
 
-    turn_2 = graph.invoke(
-        {"messages": [HumanMessage(content="Vậy nếu đổi thành 6 vé và xem thời tiết ngày mai ở đó?")], "principal": operator},
-        config=multi_cfg,
-    )
-    assert "12,210,000" in turn_2["final_answer"]
-
-    # 3. Yêu cầu thiếu thông tin -> rẽ sang clarify
+    # 3. Yêu cầu thiếu ngữ cảnh -> rẽ sang clarify
     clarified = graph.invoke(
-        {"messages": [HumanMessage(content="Thời tiết hôm nay thế nào?")], "principal": operator},
+        {"messages": [HumanMessage(content="So sánh hai phương pháp đó")], "principal": user},
         config={"configurable": {"thread_id": "sup-clarify"}},
     )
-    assert "thành phố nào" in clarified["final_answer"].casefold()
+    assert "tài liệu nào" in clarified["final_answer"].casefold()
 
     # 4. Fallback JSON thuần khi structured output bị lỗi định dạng
     def _fallback_json(messages: list, tool_names: list[str]) -> AIMessage:

@@ -27,6 +27,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: agent-framework-qdrant
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
   agent-api:
     build:
       context: .
@@ -46,18 +55,20 @@ services:
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
       LLM_DEEP_REASONING_EFFORT: ${LLM_DEEP_REASONING_EFFORT:-medium}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-45.0}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-vnpost_bge_m3}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://ai.vnpost.vn/vllm-bge-m3/v1}
       RERANKER_ENABLED: ${RERANKER_ENABLED:-true}
       RERANKER_URL: ${RERANKER_URL:-https://ai.vnpost.vn/vllm-qwen3-reranker-8b/rerank}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      QDRANT_COLLECTION_NAME: ${QDRANT_COLLECTION_NAME:-research_documents}
       DATABASE_URL: ${DATABASE_URL:-postgresql://vnpost:vnpost_secret@postgres:5432/vnpost_ai}
-      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-vnpost_operator_01}
-      DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-vnpost_hn}
-      DEFAULT_ROLE: ${DEFAULT_ROLE:-operator}
+      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-researcher_01}
     depends_on:
       postgres:
         condition: service_healthy
+      qdrant:
+        condition: service_started
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  qdrant_data:

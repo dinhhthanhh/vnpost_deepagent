@@ -1,7 +1,7 @@
 agent:
   name: document_workflow
   type: workflow
-  description: Quy trình phân tích và so sánh tài liệu có trạng thái, kiểm chứng bằng chứng (Verify) và thử lại tự động.
+  description: Quy trình phân tích và so sánh tài liệu có trạng thái, kiểm chứng bằng chứng (Verify), tự thử lại và tạm dừng phê duyệt (HITL).
   model:
     provider: openai
     profile: fast
@@ -15,10 +15,7 @@ agent:
     graph_name: document_analysis
     max_retries: 2
     enable_verification: true
-    require_human_approval: false
+    require_human_approval: true
   output:
-    format: structured_report
+    format: research_report
     include_sources: true
-  allowed_roles:
-    - operator
-    - manager

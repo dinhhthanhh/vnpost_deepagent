@@ -9,7 +9,6 @@ from langgraph.store.base import BaseStore
 from app.agents.base_agent import BaseAgent
 from app.core.exceptions import ConfigurationError
 from app.graphs.document_graph import build_document_analysis_graph
-from app.graphs.notify_graph import build_notify_hitl_graph
 
 
 class WorkflowAgent(BaseAgent):
@@ -29,18 +28,11 @@ class WorkflowAgent(BaseAgent):
             return build_document_analysis_graph(
                 model=model,
                 knowledge_base=self.deps.knowledge_base,
+                agent_name=self.config.name,
                 system_prompt=system_prompt,
                 max_retries=wf.max_retries,
                 enable_verification=wf.enable_verification,
                 require_human_approval=wf.require_human_approval,
-                checkpointer=checkpointer,
-            )
-
-        if wf.graph_name == "notify_hitl":
-            return build_notify_hitl_graph(
-                notify_service=self.deps.services.notify,
-                draft_model=model,
-                agent_name=self.config.name,
                 checkpointer=checkpointer,
             )
 

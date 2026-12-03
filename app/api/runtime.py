@@ -9,10 +9,9 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.agent_factory import AgentFactory
 from app.agents.base_agent import AgentDependencies, BaseAgent
-from app.core.agent_config import ModelProfile
+from app.core.agent_config import AgentConfig, ModelProfile
 from app.core.config import Settings
 from app.core.llm_factory import LLMFactory
-from app.core.logger import configure_langsmith_env
 from app.graphs.router_graph import build_supervisor_router_graph
 from app.memory.checkpointer import PersistenceManager, create_persistence
 from app.prompts.registry import PromptRegistry
@@ -44,19 +43,12 @@ class FrameworkRuntime:
         self._lock = threading.Lock()
 
     def startup(self) -> None:
-        """Khởi tạo kết nối DB, kho tri thức BGE-M3, nạp tài liệu mẫu và các YAML Agent Templates."""
-        configure_langsmith_env(
-            enabled=self.settings.langchain_tracing_v2,
-            project=self.settings.langchain_project,
-        )
+        """Khởi tạo kết nối DB, kho tri thức Qdrant, nạp tài liệu mẫu và các YAML Agent Templates."""
         with self._lock:
             if self._persistence is None:
                 self._persistence = create_persistence(self.settings.database_url)
             if self._services is None:
-                self._services = ServiceHub(
-                    pool=self._persistence.pool,
-                    settings=self.settings,
-                )
+                self._services = ServiceHub()
             if self._kb is None:
                 self._kb = KnowledgeBaseManager(settings=self.settings)
                 if self.settings.preload_sample_docs:
@@ -91,8 +83,11 @@ class FrameworkRuntime:
 
     @property
     def persistence_backend(self) -> str:
-        """Loại kho lưu trữ trạng thái hiện tại (`postgres` hoặc `memory`)."""
-        return self._persistence.backend_name if self._persistence is not None else "memory"
+        """Tên hệ quản trị lưu trữ trạng thái hội thoại hiện tại (mặc định là `postgres`)."""
+        if self._persistence is None:
+            self.startup()
+        assert self._persistence is not None
+        return self._persistence.backend_name
 
     @property
     def knowledge_base(self) -> KnowledgeBaseManager:
@@ -112,16 +107,23 @@ class FrameworkRuntime:
 
     @property
     def agents(self) -> dict[str, BaseAgent]:
-        """Từ điển các Agent đã khởi tạo từ thư mục `configs/`."""
+        """Từ điển các Agent đã khởi tạo từ thư mục `configs/` và đăng ký qua API."""
         if not self._agents:
             self.startup()
         return self._agents
 
-    def register_agent(self, agent: BaseAgent) -> None:
-        """Đăng ký nóng một Agent mới vào hệ thống và làm mới đồ thị Supervisor."""
+    def register_agent(self, config: AgentConfig | dict[str, Any]) -> BaseAgent:
+        """Khởi tạo, kiểm tra biên dịch và đăng ký nóng một Agent mới từ YAML/dict (Demo 6)."""
+        self.startup()
         with self._lock:
+            assert self._factory is not None
+            agent = self._factory.build_agent(config)
+            # Biên dịch thử ngay để phát hiện sớm lỗi tool, quyền hoặc prompt trước khi đăng ký
+            agent.build(attach_checkpointer=False)
             self._agents[agent.config.name] = agent
+            # Đặt lại Supervisor để lượt gọi tiếp theo nhận luôn Agent mới
             self._supervisor = None
+            return agent
 
     def get_supervisor_graph(self) -> CompiledStateGraph[Any, Any, Any, Any]:
         """Lấy hoặc biên dịch đồ thị Supervisor định tuyến giữa toàn bộ các Agent."""
@@ -140,5 +142,8 @@ class FrameworkRuntime:
                         router_model=router_model,
                         router_prompt=router_prompt,
                         checkpointer=self._persistence.checkpointer,
+                        protected_identifiers=tuple(
+                            self._factory.deps.tool_registry.list_tool_names()
+                        ),
                     )
         return self._supervisor

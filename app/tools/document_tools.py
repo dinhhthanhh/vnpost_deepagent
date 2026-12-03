@@ -1,16 +1,14 @@
-"""Công cụ truy xuất tài liệu RAG hai pha (BGE-M3 + Qwen3-Reranker-8B) kèm trích dẫn nguồn."""
+"""Công cụ truy xuất tài liệu RAG hai pha (Qdrant + BGE-M3 + Qwen3-Reranker-8B) kèm trích dẫn nguồn."""
 
 from typing import Annotated
 
 from langchain.tools import ToolRuntime, tool
-from pydantic import Field, StringConstraints
+from pydantic import Field
 
 from app.core.agent_config import Principal
 from app.retrieval.vector_store import KnowledgeBaseManager
 from app.services.hub import format_tool_json
-from app.tools.registry import ToolEntry, require_principal
-
-NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+from app.tools.registry import NonEmptyStr, ToolEntry, require_principal
 
 
 def build_document_tools(knowledge_base: KnowledgeBaseManager) -> tuple[ToolEntry, ...]:
@@ -27,14 +25,14 @@ def build_document_tools(knowledge_base: KnowledgeBaseManager) -> tuple[ToolEntr
             int,
             Field(ge=1, le=10, description="Số đoạn trích liên quan nhất cần lấy (mặc định 4)."),
         ] = 4,
-        source_filter: Annotated[
-            str | None,
-            Field(description="Lọc theo tên tệp hoặc mã `doc_id` cụ thể (tùy chọn)."),
+        file_ids: Annotated[
+            list[str] | None,
+            Field(description="Danh sách tên tệp hoặc mã `doc_id` cần khoanh vùng tìm kiếm (tùy chọn)."),
         ] = None,
     ) -> str:
-        """Tìm kiếm ngữ nghĩa trên các tài liệu đã tải lên (Vector BGE-M3 + Qwen3-Reranker)."""
+        """Tìm kiếm ngữ nghĩa trên các tài liệu đã tải lên (Qdrant BGE-M3 + Qwen3-Reranker)."""
         require_principal(runtime)
-        hits = knowledge_base.search(query, top_k=top_k, source_filter=source_filter)
+        hits = knowledge_base.search(query, top_k=top_k, file_ids=file_ids)
         return format_tool_json({"query": query, "count": len(hits), "results": hits})
 
     @tool

@@ -1,7 +1,7 @@
 agent:
   name: tool_assistant
   type: tool
-  description: Tự động lựa chọn và thực thi công cụ tính toán AST, tỷ giá, thời tiết và tìm kiếm.
+  description: Tự động lựa chọn và thực thi công cụ tính toán số học (AST) và tìm kiếm công trình học thuật (OpenAlex).
   model:
     provider: openai
     profile: fast
@@ -10,12 +10,9 @@ agent:
     system: prompts/tool_agent.txt
   tools:
     - calculator
-    - convert_currency
-    - get_weather_forecast
     - web_search
   read_scopes:
     - calculator:read
-    - weather:read
     - search:read
   memory:
     enabled: true

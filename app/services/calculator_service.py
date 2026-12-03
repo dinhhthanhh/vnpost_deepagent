@@ -1,4 +1,4 @@
-"""Dịch vụ tính toán số học an toàn qua cây cú pháp AST (không dùng eval) và quy đổi tiền tệ."""
+"""Dịch vụ tính toán số học an toàn qua cây cú pháp AST (tuyệt đối không dùng eval)."""
 
 import ast
 import operator
@@ -22,22 +22,15 @@ UNARY_OPS: dict[type[ast.unaryop], Callable[[float], float]] = {
     ast.USub: operator.neg,
 }
 
-VND_REFERENCE_RATES: dict[str, float] = {
-    "VND": 1.0,
-    "USD": 25_400.0,
-    "EUR": 27_500.0,
-    "JPY": 168.0,
-    "SGD": 18_900.0,
-    "GBP": 32_100.0,
-    "KRW": 18.5,
-    "THB": 740.0,
-}
-
 
 def _eval_ast_node(node: ast.AST) -> float:
     if isinstance(node, ast.Expression):
         return _eval_ast_node(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    ):
         return float(node.value)
     if isinstance(node, ast.UnaryOp) and type(node.op) in UNARY_OPS:
         return UNARY_OPS[type(node.op)](_eval_ast_node(node.operand))
@@ -53,10 +46,10 @@ def _eval_ast_node(node: ast.AST) -> float:
 
 
 class CalculatorService:
-    """Bộ tính toán số học chính xác tuyệt đối và quy đổi tiền tệ theo tỷ giá tham chiếu."""
+    """Bộ tính toán số học chính xác tuyệt đối bằng phân tích AST."""
 
     def evaluate(self, expression: str) -> dict[str, Any]:
-        """Tính giá trị biểu thức số học bằng AST an toàn, tuyệt đối không dùng `eval()`."""
+        """Tính giá trị biểu thức số học bằng AST an toàn, không dùng `eval()`."""
         normalized = (
             expression.strip()
             .replace("×", "*")
@@ -78,34 +71,4 @@ class CalculatorService:
             "normalized": normalized,
             "result": rounded,
             "formatted": f"{rounded:,}",
-        }
-
-    def convert_currency(
-        self,
-        amount: float,
-        from_currency: str,
-        to_currency: str,
-    ) -> dict[str, Any]:
-        """Quy đổi số tiền giữa các loại tiền tệ phổ biến qua VND trung gian."""
-        src = from_currency.strip().upper()
-        dst = to_currency.strip().upper()
-        if src not in VND_REFERENCE_RATES:
-            supported = ", ".join(sorted(VND_REFERENCE_RATES))
-            raise CalculatorServiceError(f"Chưa hỗ trợ mã tiền tệ '{src}' (hỗ trợ: {supported}).")
-        if dst not in VND_REFERENCE_RATES:
-            supported = ", ".join(sorted(VND_REFERENCE_RATES))
-            raise CalculatorServiceError(f"Chưa hỗ trợ mã tiền tệ '{dst}' (hỗ trợ: {supported}).")
-
-        rate = VND_REFERENCE_RATES[src] / VND_REFERENCE_RATES[dst]
-        converted = round(amount * rate, 2 if dst != "VND" else 0)
-        if dst == "VND":
-            converted = int(converted)
-        return {
-            "amount": amount,
-            "from_currency": src,
-            "to_currency": dst,
-            "exchange_rate": round(rate, 6),
-            "converted_amount": converted,
-            "formatted": f"{converted:,} {dst}",
-            "rate_note": "Tỷ giá tham chiếu nội bộ phục vụ ước tính.",
         }

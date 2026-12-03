@@ -1,81 +1,115 @@
-"""Tiện ích kiểm thử ngoại tuyến cho Reusable AI Agent Framework."""
+"""Tiện ích kiểm thử ngoại tuyến cho Reusable AI Agent Framework & AI Research Assistant."""
 
+import hashlib
+import math
+import re
 import threading
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from pydantic import PrivateAttr
+from qdrant_client import QdrantClient
 
 from app.agents.base_agent import AgentDependencies
 from app.core.config import PROJECT_ROOT, Settings
-from app.core.exceptions import WeatherServiceError
 from app.core.llm_factory import LLMFactory
 from app.graphs.router_graph import AgentTask, RoutingPlan
-from app.memory.checkpointer import create_memory_checkpointer, create_memory_store
+from app.memory.checkpointer import PersistenceManager, build_checkpoint_serializer
 from app.prompts.registry import PromptRegistry
-from app.retrieval.embeddings import DeterministicHashEmbeddings
+from app.retrieval.reranker import VNPostQwenReranker
 from app.retrieval.vector_store import KnowledgeBaseManager
 from app.services.hub import ServiceHub
 from app.tools import build_default_tool_registry
 
+_TOKEN_RE = re.compile(r"\w+", flags=re.UNICODE)
 
-class FakeWeatherService:
-    """Giả lập Open-Meteo chạy ngoại tuyến cho bộ kiểm thử tự động."""
 
-    _DATA: dict[str, dict[str, Any]] = {
-        "HÀ NỘI": {
-            "location": "Hà Nội",
-            "country": "Việt Nam",
-            "timezone": "Asia/Ho_Chi_Minh",
-            "current": {"temperature_c": 24.5, "condition": "Ít mây"},
-            "daily_forecast": [{"date": "2026-12-02", "condition": "Ít mây", "temp_max_c": 26.0}],
-        },
-        "ĐÀ NẴNG": {
-            "location": "Đà Nẵng",
-            "country": "Việt Nam",
-            "timezone": "Asia/Ho_Chi_Minh",
-            "current": {"temperature_c": 27.0, "condition": "Có mây rải rác"},
-            "daily_forecast": [
-                {"date": "2026-12-02", "condition": "Có mây rải rác", "temp_max_c": 29.0},
-                {"date": "2026-12-03", "condition": "Mưa rào nhẹ", "temp_max_c": 27.0},
-            ],
-        },
-    }
+class DeterministicHashEmbeddings(Embeddings):
+    """Bộ nhúng cục bộ tất định chỉ dùng trong pytest ngoại tuyến."""
 
-    def forecast(self, city: str, *, days: int = 3) -> dict[str, Any]:
-        key = city.strip().upper()
-        if key not in self._DATA:
-            raise WeatherServiceError(f"Không tìm thấy thành phố: '{city}'.")
-        payload = dict(self._DATA[key])
-        payload["daily_forecast"] = payload["daily_forecast"][:days]
-        return payload
+    def __init__(self, dim: int = 256) -> None:
+        self._dim = dim
+
+    def _encode(self, text: str) -> list[float]:
+        vec = [0.0] * self._dim
+        words = _TOKEN_RE.findall(text.casefold())
+        features: list[tuple[str, float]] = [(w, 2.0) for w in words]
+        for idx in range(len(words) - 1):
+            features.append((f"{words[idx]}_{words[idx + 1]}", 2.5))
+        if not features:
+            vec[0] = 1.0
+            return vec
+        for token, weight in features:
+            digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+            bucket = int.from_bytes(digest[:4], "little") % self._dim
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vec[bucket] += sign * weight
+        norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+        return [v / norm for v in vec]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._encode(t) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._encode(text)
+
+
+class FakeSearchService:
+    """Giả lập OpenAlex API chạy ngoại tuyến cho bộ kiểm thử tự động."""
+
+    def search(self, query: str, *, max_results: int = 4) -> list[dict[str, Any]]:
+        return [
+            {
+                "title": f"Survey on {query} (2026)",
+                "url": "https://doi.org/10.1000/mock-research-2026",
+                "snippet": "Cited by 42 works.",
+                "source": "openalex",
+            }
+        ][:max_results]
+
+
+def make_offline_persistence() -> PersistenceManager:
+    """Tạo PersistenceManager trên RAM chỉ dùng cho unit/integration test ngoại tuyến."""
+    return PersistenceManager(
+        checkpointer=InMemorySaver(serde=build_checkpoint_serializer()),
+        store=InMemoryStore(),
+        pool=None,  # type: ignore[arg-type]
+        backend_name="memory",
+    )
 
 
 def make_offline_services() -> ServiceHub:
-    """Khởi tạo ServiceHub chạy ngoại tuyến 100%."""
-    cfg = Settings(database_url=None)
-    hub = ServiceHub(settings=cfg, allow_remote_search=False)
-    hub.weather = FakeWeatherService()  # type: ignore[assignment]
+    """Khởi tạo ServiceHub chạy ngoại tuyến 100% cho bộ kiểm thử."""
+    hub = ServiceHub()
+    hub.search = FakeSearchService()  # type: ignore[assignment]
     return hub
 
 
 def make_offline_kb(*, preload: bool = True) -> KnowledgeBaseManager:
-    """Khởi tạo kho tri thức Vector dùng bộ nhúng băm tất định ngoại tuyến."""
-    cfg = Settings(database_url=None)
-    kb = KnowledgeBaseManager(embeddings=DeterministicHashEmbeddings(), settings=cfg)
+    """Khởi tạo kho tri thức Vector dùng Qdrant `:memory:` và bộ nhúng băm tất định cho test."""
+    cfg = Settings()
+    kb = KnowledgeBaseManager(
+        embeddings=DeterministicHashEmbeddings(),
+        reranker=VNPostQwenReranker(enabled=False),
+        settings=cfg,
+        client=QdrantClient(":memory:"),
+    )
     if preload:
         kb.preload_directory(PROJECT_ROOT / "workspace" / "sample_docs")
     return kb
 
 
 class ScriptedChatModel(BaseChatModel):
-    """Mô hình kịch bản tất định kiểm thử đầy đủ Router, Tool, RAG, Workflow, HITL và Deep Agents."""
+    """Mô hình kịch bản tất định kiểm thử Router, Tool, RAG, Workflow HITL, Memory và Deep Agents."""
 
     responder: Callable[[list[BaseMessage], list[str]], AIMessage]
     bound_tool_names: list[str] = []
@@ -99,7 +133,9 @@ class ScriptedChatModel(BaseChatModel):
     ) -> ChatResult:
         with self._lock:
             self._history.append((list(messages), list(self.bound_tool_names)))
-        return ChatResult(generations=[ChatGeneration(message=self.responder(messages, self.bound_tool_names))])
+        return ChatResult(
+            generations=[ChatGeneration(message=self.responder(messages, self.bound_tool_names))]
+        )
 
     def bind_tools(
         self,
@@ -128,13 +164,14 @@ def make_tool_call_message(name: str, args: dict[str, Any]) -> AIMessage:
 
 
 def build_default_test_model() -> ScriptedChatModel:
-    """Mô hình giả lập bao phủ các kịch bản đơn/đa tác nhân, RAG, Workflow, HITL và Deep Research."""
+    """Mô hình giả lập bao phủ 6 Demo: Chat, Tool, RAG, Workflow HITL, Deep Research và Memory."""
 
     def _respond(messages: list[BaseMessage], tool_names: list[str]) -> AIMessage:
         last_msg = messages[-1]
         user_text = last_msg.text if hasattr(last_msg, "text") else str(last_msg.content)
         lowered = user_text.casefold()
         history_blob = " ".join(m.text for m in messages if hasattr(m, "text")).casefold()
+        conv_blob = " ".join(m.text for m in messages[1:] if hasattr(m, "text")).casefold()
 
         if "RoutingPlan" in tool_names:
             if "ba tài liệu" in lowered or "khoảng trống nghiên cứu" in lowered:
@@ -145,28 +182,12 @@ def build_default_test_model() -> ScriptedChatModel:
                         tasks=[AgentTask(agent_name="research_assistant", sub_query=user_text)],
                     ).model_dump(),
                 )
-            if "phân tích có kiểm chứng" in lowered:
+            if "phân tích có kiểm chứng" in lowered or "duyệt báo cáo" in lowered:
                 return make_tool_call_message(
                     "RoutingPlan",
                     RoutingPlan(
                         complexity="moderate",
                         tasks=[AgentTask(agent_name="document_workflow", sub_query=user_text)],
-                    ).model_dump(),
-                )
-            if "tài liệu" in lowered:
-                return make_tool_call_message(
-                    "RoutingPlan",
-                    RoutingPlan(
-                        complexity="moderate",
-                        tasks=[AgentTask(agent_name="rag_assistant", sub_query=user_text)],
-                    ).model_dump(),
-                )
-            if "gửi email" in lowered or "thông báo" in lowered:
-                return make_tool_call_message(
-                    "RoutingPlan",
-                    RoutingPlan(
-                        complexity="moderate",
-                        tasks=[AgentTask(agent_name="notify_hitl", sub_query=user_text)],
                     ).model_dump(),
                 )
             if "ghi nhớ" in lowered or "tôi đang nghiên cứu" in lowered or "chủ đề của tôi" in lowered:
@@ -177,39 +198,36 @@ def build_default_test_model() -> ScriptedChatModel:
                         tasks=[AgentTask(agent_name="memory_assistant", sub_query=user_text)],
                     ).model_dump(),
                 )
-            if ("đổi thành 6 vé" in lowered or "ở đó" in lowered) and "đà nẵng" in history_blob:
-                return make_tool_call_message(
-                    "RoutingPlan",
-                    RoutingPlan(
-                        complexity="moderate",
-                        tasks=[
-                            AgentTask(agent_name="tool_assistant", sub_query="Thời tiết ngày mai tại Đà Nẵng"),
-                            AgentTask(agent_name="tool_assistant", sub_query="Tính tổng tiền 6 vé 1850000 cộng 10% thuế"),
-                        ],
-                    ).model_dump(),
-                )
-            if "thời tiết" in lowered and ("tính" in lowered or "vé" in lowered):
-                return make_tool_call_message(
-                    "RoutingPlan",
-                    RoutingPlan(
-                        complexity="moderate",
-                        tasks=[
-                            AgentTask(agent_name="tool_assistant", sub_query="Xem thời tiết Đà Nẵng hôm nay"),
-                            AgentTask(agent_name="tool_assistant", sub_query="Tính tổng tiền 4 vé 1850000 cộng 10% thuế"),
-                        ],
-                    ).model_dump(),
-                )
-            if "thời tiết" in lowered and not any(c in lowered for c in ("hà nội", "đà nẵng")):
+            if "hai phương pháp đó" in lowered and "tài liệu" not in conv_blob:
                 return make_tool_call_message(
                     "RoutingPlan",
                     RoutingPlan(
                         complexity="simple",
                         tasks=[],
                         needs_clarification=True,
-                        clarification_question="Bạn muốn xem thời tiết ở thành phố nào?",
+                        clarification_question="Bạn muốn so sánh hai phương pháp thuộc tài liệu nào?",
                     ).model_dump(),
                 )
-            if any(k in lowered for k in ("thời tiết", "tính", "quy đổi", "usd")):
+            if "tính" in lowered and "tìm bài báo" in lowered:
+                return make_tool_call_message(
+                    "RoutingPlan",
+                    RoutingPlan(
+                        complexity="moderate",
+                        tasks=[
+                            AgentTask(agent_name="tool_assistant", sub_query="Tính 125 * 48"),
+                            AgentTask(agent_name="tool_assistant", sub_query="Tìm bài báo về GraphRAG"),
+                        ],
+                    ).model_dump(),
+                )
+            if "tài liệu" in lowered or "faithfulness" in lowered:
+                return make_tool_call_message(
+                    "RoutingPlan",
+                    RoutingPlan(
+                        complexity="moderate",
+                        tasks=[AgentTask(agent_name="rag_assistant", sub_query=user_text)],
+                    ).model_dump(),
+                )
+            if any(k in lowered for k in ("tính", "tìm bài báo", "openalex", "phần trăm")):
                 return make_tool_call_message(
                     "RoutingPlan",
                     RoutingPlan(
@@ -225,21 +243,11 @@ def build_default_test_model() -> ScriptedChatModel:
                 ).model_dump(),
             )
 
-        if "EmailDraftInput" in tool_names:
-            return make_tool_call_message(
-                "EmailDraftInput",
-                {
-                    "recipient": "minh@example.com",
-                    "subject": "Báo cáo tổng hợp nghiên cứu",
-                    "body": f"Chào anh Minh,\nNội dung tổng hợp: {user_text}",
-                },
-            )
-
         if isinstance(last_msg, ToolMessage):
             if last_msg.name == "write_todos" and "document_search" in tool_names:
                 return make_tool_call_message(
                     "document_search",
-                    {"query": "phương pháp ưu nhược điểm khoảng trống tài liệu A B C", "top_k": 5},
+                    {"query": "phương pháp ưu nhược điểm khoảng trống nghiên cứu", "top_k": 5},
                 )
             return AIMessage(content=f"Kết quả xác thực: {last_msg.text}")
 
@@ -248,8 +256,8 @@ def build_default_test_model() -> ScriptedChatModel:
                 "write_todos",
                 {
                     "todos": [
-                        {"content": "Đọc và trích xuất ba tài liệu A, B, C", "status": "in_progress"},
-                        {"content": "Tổng hợp báo cáo nghiên cứu", "status": "pending"},
+                        {"content": "Đọc và trích xuất ba tài liệu nghiên cứu", "status": "in_progress"},
+                        {"content": "Tổng hợp Báo cáo Nghiên cứu 9 mục chuẩn", "status": "pending"},
                     ]
                 },
             )
@@ -257,46 +265,48 @@ def build_default_test_model() -> ScriptedChatModel:
         if "document_search" in tool_names:
             return make_tool_call_message("document_search", {"query": user_text, "top_k": 4})
 
-        if "get_weather_forecast" in tool_names and "thời tiết" in lowered:
-            city = "Đà Nẵng" if "đà nẵng" in lowered else "Hà Nội"
-            return make_tool_call_message("get_weather_forecast", {"city": city, "days": 3})
+        if "web_search" in tool_names and ("tìm bài báo" in lowered or "openalex" in lowered or "graphrag" in lowered):
+            return make_tool_call_message("web_search", {"query": "GraphRAG", "max_results": 2})
 
         if "calculator" in tool_names:
-            if "usd" in lowered:
-                return make_tool_call_message(
-                    "convert_currency",
-                    {"amount": 500, "from_currency": "USD", "to_currency": "VND"},
-                )
-            expr = "6 * 1850000 * 1.1" if "6 vé" in lowered else "4 * 1850000 * 1.1"
+            expr = "(94.2 - 81.4) / 81.4 * 100" if "phần trăm" in lowered else "125 * 48"
             return make_tool_call_message("calculator", {"expression": expr})
 
         if "kết quả từ từng tác nhân:" in lowered:
             return AIMessage(content=f"Tổng hợp đa tác nhân:\n{user_text}")
 
         if "[nguồn:" in history_blob:
-            return AIMessage(content=f"Báo cáo phân tích từ tài liệu:\n{user_text}")
+            return AIMessage(
+                content=(
+                    f"Báo cáo phân tích từ tài liệu [Nguồn: doc_b_stateful_graph_rag.md, trang 1, chunk 1]:\n"
+                    f"{user_text}"
+                )
+            )
 
         if "[ký ức dài hạn của người dùng]:" in history_blob:
             return AIMessage(content=f"Phản hồi có ghi nhớ dài hạn: {history_blob}")
 
-        return AIMessage(content="Xin chào, tôi là AI Research Assistant xây dựng trên Reusable Agent Framework.")
+        return AIMessage(
+            content="Xin chào, tôi là AI Research Assistant xây dựng trên Reusable Agent Framework."
+        )
 
     return ScriptedChatModel(responder=_respond)
 
 
 def make_test_dependencies(model: BaseChatModel | None = None) -> AgentDependencies:
     """Tạo bộ `AgentDependencies` ngoại tuyến dùng cho unit test các Agent Templates."""
-    cfg = Settings(database_url=None)
+    cfg = Settings()
     active_model = model or build_default_test_model()
     services = make_offline_services()
     kb = make_offline_kb(preload=True)
+    pm = make_offline_persistence()
     return AgentDependencies(
         llm_factory=LLMFactory(cfg, override_resolver=lambda _: active_model),
         tool_registry=build_default_tool_registry(services, kb),
         prompt_registry=PromptRegistry(cfg.prompts_dir),
         services=services,
         knowledge_base=kb,
-        checkpointer=create_memory_checkpointer(),
-        store=create_memory_store(),
+        checkpointer=pm.checkpointer,
+        store=pm.store,
         workspace_root=cfg.workspace_dir,
     )

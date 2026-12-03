@@ -8,19 +8,22 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:$PATH"
 
-WORKDIR /app
+RUN useradd --create-home --shell /bin/bash appuser \
+    && mkdir -p /app \
+    && chown appuser:appuser /app
 
-COPY pyproject.toml uv.lock README.md ./
+WORKDIR /app
+USER appuser
+
+# Cài toàn bộ thư viện phụ thuộc trước để tận dụng Docker layer cache
+COPY --chown=appuser:appuser pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY app ./app
-COPY configs ./configs
-COPY evaluations ./evaluations
-COPY workspace ./workspace
+# Chỉ copy mã nguồn và cấu hình ở cuối để sửa code không làm chạy lại bước cài thư viện
+COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser configs ./configs
+COPY --chown=appuser:appuser workspace ./workspace
 RUN uv sync --frozen --no-dev
-
-RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
-USER appuser
 
 EXPOSE 8000
 

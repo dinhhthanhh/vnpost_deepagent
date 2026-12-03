@@ -41,6 +41,7 @@ class RAGAgent(BaseAgent):
             enable_tool_retry=True,
             enable_summarization=self.config.memory.summarization_enabled,
             summarization_model=model,
+            max_tokens_before_summary=self.config.memory.max_tokens_before_summary,
         )
         return create_agent(
             model=model,

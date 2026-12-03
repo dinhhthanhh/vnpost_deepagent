@@ -22,10 +22,10 @@ agent:
     enabled: true
     checkpointer: auto
     summarization_enabled: true
-    max_tokens_before_summary: 5000
+    max_tokens_before_summary: 24000
   planning:
     enabled: true
-    max_steps: 10
+    max_steps: 25
   filesystem:
     enabled: true
     skills:
@@ -39,8 +39,5 @@ agent:
     - comparison_agent
     - reviewer
   output:
-    format: structured_report
+    format: research_report
     include_sources: true
-  allowed_roles:
-    - operator
-    - manager

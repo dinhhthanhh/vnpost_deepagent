@@ -1,4 +1,4 @@
-"""Chuẩn hóa cấu hình YAML/JSON cho bộ Agent Template (Build once, configure many agents)."""
+"""Đọc và chuẩn hóa cấu hình Agent từ file YAML hoặc Python dict."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,39 +10,24 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.exceptions import ConfigurationError
 
 AgentTemplateType = Literal["chat", "tool", "rag", "workflow", "memory", "deep_agent"]
-RoleType = Literal["customer", "operator", "manager"]
 ModelProfile = Literal["fast", "reasoning"]
+OutputFormat = Literal["markdown", "research_report", "concise"]
 
-ROLE_ALLOWED_AGENTS: dict[RoleType, tuple[str, ...]] = {
-    "customer": (
-        "chat_assistant",
-        "tool_assistant",
-        "rag_assistant",
-        "memory_assistant",
-        "notify_hitl",
-    ),
-    "operator": ("*",),
-    "manager": ("*",),
+# Ánh xạ tự động từ tên công cụ sang phạm vi quyền đọc tương ứng khi YAML không khai báo read_scopes
+_TOOL_READ_SCOPES: dict[str, str] = {
+    "document_search": "documents:read",
+    "list_documents": "documents:read",
+    "read_document_chunks": "documents:read",
+    "calculator": "calculator:read",
+    "web_search": "search:read",
 }
 
 
 @dataclass(frozen=True)
 class Principal:
-    """Thông tin định danh và phân quyền người dùng đã xác thực tại tầng API Gateway."""
+    """Thông tin định danh người dùng trong phiên làm việc (dùng tách bộ nhớ dài hạn và kiểm tra ngữ cảnh công cụ)."""
 
     user_id: str
-    tenant_id: str = "vnpost_hn"
-    role: RoleType = "operator"
-
-    def can_access_agent(self, agent_name: str) -> bool:
-        """Kiểm tra vai trò hiện tại có được phép gọi tác nhân chỉ định hay không."""
-        allowed = ROLE_ALLOWED_AGENTS.get(self.role, ())
-        return "*" in allowed or agent_name in allowed
-
-    @property
-    def can_approve_hitl(self) -> bool:
-        """Kiểm tra quyền phê duyệt các điểm dừng Human-in-the-Loop (operator/manager)."""
-        return self.role in {"operator", "manager"}
 
 
 class ModelConfig(BaseModel):
@@ -62,10 +47,10 @@ class PromptConfig(BaseModel):
 
 
 class MemoryConfig(BaseModel):
-    """Cấu hình bộ nhớ hội thoại ngắn hạn (Checkpointer) và dài hạn liên phiên (Store)."""
+    """Cấu hình trí nhớ hội thoại trong phiên (Checkpointer) và trí nhớ dài hạn giữa các phiên (Store)."""
 
     enabled: bool = True
-    checkpointer: Literal["auto", "memory", "postgres", "none"] = "auto"
+    checkpointer: Literal["auto", "postgres", "none"] = "auto"
     long_term_store: bool = False
     summarization_enabled: bool = False
     max_tokens_before_summary: int = Field(default=4000, ge=500)
@@ -81,7 +66,7 @@ class PlanningConfig(BaseModel):
 class WorkflowConfig(BaseModel):
     """Cấu hình chi tiết cho các đồ thị trạng thái LangGraph (WorkflowAgent)."""
 
-    graph_name: Literal["document_analysis", "notify_hitl"] = "document_analysis"
+    graph_name: Literal["document_analysis"] = "document_analysis"
     max_retries: int = Field(default=2, ge=0, le=5)
     require_human_approval: bool = False
     enable_verification: bool = True
@@ -99,7 +84,7 @@ class FilesystemConfig(BaseModel):
 class OutputConfig(BaseModel):
     """Cấu hình định dạng đầu ra và yêu cầu trích dẫn nguồn."""
 
-    format: Literal["markdown", "structured_report", "concise"] = "markdown"
+    format: OutputFormat = "markdown"
     include_sources: bool = False
 
 
@@ -134,9 +119,6 @@ class AgentConfig(BaseModel):
     filesystem: FilesystemConfig = Field(default_factory=FilesystemConfig)
     subagents: list[str | SubagentSpecConfig] = Field(default_factory=list)
     output: OutputConfig = Field(default_factory=OutputConfig)
-    allowed_roles: list[RoleType] = Field(
-        default_factory=lambda: ["customer", "operator", "manager"]
-    )
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "AgentConfig":
@@ -145,7 +127,7 @@ class AgentConfig(BaseModel):
             raise ConfigurationError("Cấu hình Agent phải là một đối tượng từ điển (dict/YAML mapping).")
         payload = dict(raw["agent"]) if isinstance(raw.get("agent"), dict) else dict(raw)
 
-        # Hỗ trợ cú pháp ngắn gọn `model: "model-name"` và `memory: True` từ ví dụ mục 4.1
+        # Cho phép viết gọn trong dict/YAML như `model: "ten-model"`, `memory: True`, `prompt: "..."`
         if isinstance(payload.get("model"), str):
             payload["model"] = {"name": payload["model"]}
         if isinstance(payload.get("memory"), bool):
@@ -153,21 +135,16 @@ class AgentConfig(BaseModel):
         if isinstance(payload.get("prompt"), str):
             payload["prompt"] = {"system": payload["prompt"]}
         if "max_steps" in payload and "planning" not in payload:
-            payload["planning"] = {"enabled": payload.get("type") == "deep_agent", "max_steps": payload["max_steps"]}
+            payload["planning"] = {
+                "enabled": payload.get("type") == "deep_agent",
+                "max_steps": payload["max_steps"],
+            }
 
-        # Tự động suy diễn quyền đọc cơ bản từ danh sách công cụ nếu file YAML không khai báo tường minh
+        # Tự suy ra quyền đọc tối thiểu từ danh sách công cụ nếu file YAML chưa khai báo tường minh
         if payload.get("tools") and not payload.get("read_scopes"):
-            inferred_scopes: list[str] = []
-            for tool_name in payload["tools"]:
-                if tool_name in {"document_search", "list_documents", "read_document_chunks"}:
-                    inferred_scopes.append("documents:read")
-                elif tool_name in {"calculator", "convert_currency"}:
-                    inferred_scopes.append("calculator:read")
-                elif tool_name == "web_search":
-                    inferred_scopes.append("search:read")
-                elif tool_name == "get_weather_forecast":
-                    inferred_scopes.append("weather:read")
-            payload["read_scopes"] = sorted(set(inferred_scopes))
+            payload["read_scopes"] = sorted(
+                {_TOOL_READ_SCOPES[name] for name in payload["tools"] if name in _TOOL_READ_SCOPES}
+            )
 
         try:
             return cls.model_validate(payload)
