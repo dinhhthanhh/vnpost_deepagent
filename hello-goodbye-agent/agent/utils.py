@@ -1,7 +1,9 @@
+import json
 import time
 from collections.abc import Callable
 from typing import Any
 
+from langchain_core.messages import AIMessageChunk
 from pydantic import BaseModel
 
 
@@ -53,102 +55,6 @@ class FunctionCall(BaseModel):
     function: FunctionCallFunction
 
 
-class ResponseToolAggregator:
-    """Bộ gom tool call từ stream của `/responses`.
-
-    Tool call tới qua 2 loại event rời rạc: `response.output_item.added` (id, tên)
-    rồi nhiều `response.function_call_arguments.delta` (nối dần chuỗi arguments).
-    Gom theo `output_index` — khoá duy nhất định danh tool call trong stream này.
-    """
-
-    def __init__(self) -> None:
-        self._calls: dict[int, FunctionCall] = {}
-
-    def add_item(self, output_index: int, item: Any) -> None:
-        self._calls[output_index] = FunctionCall(
-            id=item.call_id or item.id,
-            function=FunctionCallFunction(name=item.name, arguments=item.arguments or ""),
-        )
-
-    def add_arguments_delta(self, output_index: int, delta: str) -> None:
-        call = self._calls.get(output_index)
-        if call is None:
-            # Gateway nhiều khi gửi delta arguments trước event added; tạo chỗ trống
-            # để không mất dữ liệu, tên sẽ được điền khi event added tới sau.
-            call = FunctionCall(id="", function=FunctionCallFunction(name=""))
-            self._calls[output_index] = call
-        call.function.arguments += delta
-
-    def aggregate(self) -> list[FunctionCall]:
-        return list(self._calls.values())
-
-
-def to_responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Chuyển lịch sử hội thoại dạng chat/completions sang `input` của `/responses`.
-
-    `/responses` không có `role: "tool"`; tool call và tool result đều là item có
-    kiểu. Giữ `messages` ở shape chat/completions trong suốt vòng lặp agent (nhiều
-    chỗ đọc `messages[0]["role"]`, và OTel cần shape này) — chuyển đổi tại chỗ
-    gọi API.
-
-    Args:
-        messages: Lịch sử hội thoại, phần tử có `role` và `content`.
-
-    Returns:
-        list[dict]: Các item `message` / `function_call` / `function_call_output`.
-    """
-    items: list[dict[str, Any]] = []
-    for msg in messages:
-        role = msg.get("role")
-        if role == "tool":
-            items.append(
-                {
-                    "type": "function_call_output",
-                    "call_id": msg.get("tool_call_id", ""),
-                    "output": msg.get("content", ""),
-                }
-            )
-            continue
-
-        items.append({"role": role, "content": msg.get("content", "") or ""})
-
-        # Assistant turn có tool call: mỗi tool call là một item riêng, không gộp
-        # vào message (đây là khác biệt cấu trúc chính giữa hai API).
-        # Lịch sử từ client gửi lại chứa tool_calls là dict (đã qua JSON round-trip
-        # bằng `to_jsonable`); trong cùng turn là object FunctionCall — chấp nhận
-        # cả hai shape.
-        for tool_call in msg.get("tool_calls") or []:
-            if isinstance(tool_call, dict):
-                function = tool_call.get("function") or {}
-                call_id = tool_call.get("id", "")
-                name = function.get("name", "")
-                arguments = function.get("arguments") or ""
-            else:
-                call_id = tool_call.id
-                name = tool_call.function.name
-                arguments = tool_call.function.arguments or ""
-            items.append(
-                {
-                    "type": "function_call",
-                    "call_id": call_id,
-                    "name": name,
-                    "arguments": arguments,
-                }
-            )
-    return items
-
-
-def to_responses_tools(tool_defines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Định nghĩa tool cho `/responses`.
-
-    `Tool.tool_define` đã ở sẵn shape của `/responses` (`name`/`description`/
-    `parameters` phẳng trên item, khác chat/completions vốn bọc trong `function`).
-    Hàm này giữ ranh giới gọi API rõ ràng: nếu sau này đổi lại shape tool thì chỉ
-    sửa ở đây.
-    """
-    return list(tool_defines)
-
-
 # `/responses` không có `finish_reason`; chuẩn hoá về giá trị tương đương
 # chat/completions để các call site kiểm tra `"length"` không phải sửa.
 _FINISH_STOP = "stop"
@@ -157,9 +63,12 @@ _FINISH_LENGTH = "length"
 
 
 def finish_reason_from_response(response: Any, has_tool_calls: bool) -> str:
-    if response is not None and response.status == "incomplete":
-        details = response.incomplete_details
-        if details and details.reason == _INCOMPLETE_MAX_OUTPUT:
+    if response is not None and response.response_metadata:
+        response_metadata = response.response_metadata
+        if response_metadata.get("normalized_finish_reason") == _FINISH_LENGTH:
+            return _FINISH_LENGTH
+        details = response_metadata.get("incomplete_details") or {}
+        if response_metadata.get("status") == "incomplete" and details.get("reason") == _INCOMPLETE_MAX_OUTPUT:
             return _FINISH_LENGTH
     return _FINISH_TOOL_CALLS if has_tool_calls else _FINISH_STOP
 
@@ -169,11 +78,7 @@ async def process_responses_stream(
     postprocess_func: Callable[[str], str],
     print_output: bool = False,
 ) -> tuple[str, dict[str, Any], float, float, dict[str, Any]]:
-    """Đọc stream SSE của `/responses` và gom nội dung, reasoning, tool call.
-
-    `/responses` stream là protocol event có kiểu thay vì `choices[0].delta`:
-    mỗi loại thông tin một `event.type` riêng và xen kẽ nhau theo thứ tự phát ra.
-    """
+    """Đọc stream `AIMessageChunk` từ `model.astream()` và gom nội dung, reasoning, tool call."""
     message_content = ""
     reasoning_content = ""
     first_response_time: float = None
@@ -184,52 +89,42 @@ async def process_responses_stream(
     total_tokens = 0
     finish_reason = _FINISH_STOP
 
-    aggregator = ResponseToolAggregator()
-    final_response = None
+    final_response: AIMessageChunk | None = None
 
-    async for event in stream:
-        event_type = event.type
+    async for chunk in stream:
+        text_delta = chunk.text
+        reasoning_delta = "".join(
+            str(block["reasoning"])
+            for block in chunk.content_blocks
+            if block.get("type") == "reasoning" and block.get("reasoning")
+        )
 
-        if event_type == "response.created":
-            response_id = event.response.id
-            response_model = event.response.model
+        if (
+            reasoning_delta or text_delta or chunk.tool_call_chunks or chunk.tool_calls
+        ) and first_response_time is None:
+            first_response_time = time.perf_counter()
 
-        elif event_type in (
-            "response.output_text.delta",
-            "response.reasoning_summary_text.delta",
-            "response.reasoning_text.delta",
-        ):
-            if first_response_time is None:
-                first_response_time = time.perf_counter()
+        if text_delta:
+            if print_output:
+                print(text_delta, end="", flush=True)
+            message_content += text_delta
+        if reasoning_delta:
+            reasoning_content += reasoning_delta
 
-            # Gateway có thể chỉ bật một trong hai loại reasoning event; gộp chung
-            # để không phụ thuộc vào việc server bật summary hay raw text.
-            if event_type == "response.output_text.delta":
-                if print_output:
-                    print(event.delta, end="", flush=True)
-                message_content += event.delta
-            else:
-                reasoning_content += event.delta
-
-        elif event_type == "response.output_item.added":
-            if event.item.type == "function_call":
-                aggregator.add_item(event.output_index, event.item)
-
-        elif event_type == "response.function_call_arguments.delta":
-            aggregator.add_arguments_delta(event.output_index, event.delta)
-
-        elif event_type in ("response.completed", "response.incomplete"):
-            final_response = event.response
-            response_id = final_response.id or response_id
-            response_model = final_response.model or response_model
-            if final_response.usage:
-                input_tokens = final_response.usage.input_tokens or 0
-                output_tokens = final_response.usage.output_tokens or 0
-                total_tokens = final_response.usage.total_tokens or 0
+        final_response = chunk if final_response is None else final_response + chunk
 
     message_content = postprocess_func(message_content)
-    tool_calls = aggregator.aggregate()
+    _, _, tool_calls = responses_to_message(final_response, postprocess_func)
     finish_reason = finish_reason_from_response(final_response, bool(tool_calls))
+
+    if final_response is not None:
+        response_metadata = final_response.response_metadata or {}
+        response_id = str(final_response.id or response_metadata.get("id") or "")
+        response_model = str(response_metadata.get("model_name") or response_metadata.get("model") or "")
+        if final_response.usage_metadata:
+            input_tokens = final_response.usage_metadata.get("input_tokens") or 0
+            output_tokens = final_response.usage_metadata.get("output_tokens") or 0
+            total_tokens = final_response.usage_metadata.get("total_tokens") or 0
 
     ai_message: dict[str, Any] = {
         "role": "assistant",
@@ -258,36 +153,45 @@ async def process_responses_stream(
 def responses_to_message(
     response: Any, postprocess_func: Callable[[str], str]
 ) -> tuple[str, str, list[FunctionCall]]:
-    """Tách text, reasoning và tool call từ response không stream của `/responses`.
-
-    `output` là list item có kiểu; `reasoning` và `function_call` nằm chung danh
-    sách với `message` nên phải lọc theo `type` thay vì đọc thuộc tính cố định.
+    """Tách text, reasoning và tool call từ `AIMessage` của LangChain.
 
     Returns:
         tuple: (reasoning_content, message_content, tool_calls).
     """
-    text_parts: list[str] = []
+    if response is None:
+        return "", "", []
+
     reasoning_parts: list[str] = []
     tool_calls: list[FunctionCall] = []
 
-    for item in response.output or []:
-        if item.type == "function_call":
-            tool_calls.append(
-                FunctionCall(
-                    id=item.call_id or item.id,
-                    function=FunctionCallFunction(
-                        name=item.name, arguments=item.arguments or ""
-                    ),
-                )
-            )
-        elif item.type == "reasoning":
-            for part in item.content or []:
-                if part.text:
-                    reasoning_parts.append(part.text)
-        elif item.type == "message":
-            for part in item.content or []:
-                if getattr(part, "text", None):
-                    text_parts.append(part.text)
+    for block in response.content_blocks:
+        if block.get("type") == "reasoning":
+            if block.get("reasoning"):
+                reasoning_parts.append(str(block["reasoning"]))
+            for part in block.get("content") or []:
+                if isinstance(part, dict) and part.get("text"):
+                    reasoning_parts.append(str(part["text"]))
 
-    content = postprocess_func("".join(text_parts).strip())
+    for item in response.tool_calls or []:
+        tool_calls.append(
+            FunctionCall(
+                id=str(item.get("id") or ""),
+                function=FunctionCallFunction(
+                    name=str(item.get("name") or ""),
+                    arguments=json.dumps(item.get("args") or {}, ensure_ascii=False),
+                ),
+            )
+        )
+    for item in response.invalid_tool_calls or []:
+        tool_calls.append(
+            FunctionCall(
+                id=str(item.get("id") or ""),
+                function=FunctionCallFunction(
+                    name=str(item.get("name") or ""),
+                    arguments=str(item.get("args") or ""),
+                ),
+            )
+        )
+
+    content = postprocess_func(response.text.strip())
     return "".join(reasoning_parts), content, tool_calls

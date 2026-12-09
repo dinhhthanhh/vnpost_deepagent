@@ -5,11 +5,11 @@ services:
       dockerfile: Dockerfile
     image: python-3-13-uv
     pull_policy: never
-    container_name: host-agent
+    container_name: vnpost-deepagent
     working_dir: /app
     restart: unless-stopped
     ports:
-      - 11002:11001
+      - 11003:11001
     volumes:
       - ./hello-goodbye-agent:/app
       - /app/.venv

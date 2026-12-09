@@ -7,7 +7,9 @@ import traceback
 import unicodedata
 import uuid
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -20,6 +22,7 @@ from a2a.utils import new_agent_text_message
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from openai import APIStatusError, AsyncOpenAI
+from openai.types.responses import ResponseReasoningSummaryTextDeltaEvent
 from pydantic import BaseModel
 
 from .a2a_client import CustomA2AClient
@@ -27,14 +30,13 @@ from .mcp_client import SSEMCPClient, STDIOMCPClient, StreamableHTTPMCPClient
 from opentelemetry import propagate, trace
 from otel_helpers import set_request_attributes
 
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import AIMessageChunk
 from .utils import (
-    ResponseToolAggregator,
     finish_reason_from_response,
     process_responses_stream,
     responses_to_message,
     to_jsonable,
-    to_responses_input,
-    to_responses_tools,
 )
 
 llm_logger = logging.getLogger("LLM")
@@ -155,7 +157,6 @@ def _build_responses_params(
     params: dict[str, Any] = {
         "model": model_name,
         "temperature": temperature,
-        "tools": to_responses_tools(tool_defines),
         "store": False,
     }
 
@@ -191,6 +192,64 @@ def _build_responses_params(
         params["extra_body"] = extra_body
 
     return params
+
+
+@asynccontextmanager
+async def _normalize_vllm_stream(stream: Any):
+    """Chuẩn hóa luồng SSE từ vLLM `/v1/responses` cho `init_chat_model`.
+
+    vLLM Qwen3.x phát sự kiện `response.reasoning_text.delta`, trong khi
+    `langchain-openai` chỉ đọc `response.reasoning_summary_text.delta`.
+    Hàm này đồng bộ tên sự kiện để model gom đủ phần suy luận vào
+    `content_blocks`, đồng thời tương thích với generator giả lập trong `tests/`.
+    """
+
+    async def _iter_events(source: Any):
+        async for event in source:
+            if getattr(event, "type", None) == "response.reasoning_text.delta":
+                yield ResponseReasoningSummaryTextDeltaEvent.model_construct(
+                    type="response.reasoning_summary_text.delta",
+                    delta=getattr(event, "delta", ""),
+                    item_id=getattr(event, "item_id", "rs_0"),
+                    output_index=getattr(event, "output_index", 0),
+                    sequence_number=getattr(event, "sequence_number", 0),
+                    summary_index=getattr(event, "content_index", 0),
+                )
+            else:
+                yield event
+
+    if isinstance(stream, AbstractAsyncContextManager):
+        async with stream as active_stream:
+            yield _iter_events(active_stream)
+    else:
+        yield _iter_events(stream)
+
+
+def _adapt_openai_client(openai_client: Any) -> Any:
+    """Tái sử dụng `AsyncOpenAI` sẵn có cho `init_chat_model` (giữ nguyên header `apikey`,
+    không gửi `Authorization: Bearer`, và tương thích với fake client trong `tests/`).
+    """
+    orig_responses = openai_client.responses
+
+    async def _create(**kwargs: Any) -> Any:
+        res = await orig_responses.create(**kwargs)
+        if kwargs.get("stream"):
+            return _normalize_vllm_stream(res)
+        return res
+
+    async def _raw_create(**kwargs: Any) -> Any:
+        if hasattr(orig_responses, "with_raw_response") and not kwargs.get("stream"):
+            return await orig_responses.with_raw_response.create(**kwargs)
+        parsed = await _create(**kwargs)
+        return SimpleNamespace(parse=lambda: parsed, headers={})
+
+    return SimpleNamespace(
+        base_url=getattr(openai_client, "base_url", ""),
+        responses=SimpleNamespace(
+            create=_create,
+            with_raw_response=SimpleNamespace(create=_raw_create),
+        ),
+    )
 
 
 def _normalize(text: str) -> str:
@@ -529,6 +588,7 @@ class Agent:
             reasoning_effort = self.reasoning_effort
 
         filtered_tools = self.get_filtered_tools(effective_allowed_agents)
+        tool_defines = [t.tool_define for t in filtered_tools.values()]
 
         params = _build_responses_params(
             model_name=self.model_name,
@@ -540,8 +600,19 @@ class Agent:
             frequency_penalty=frequency_penalty,
             repetition_penalty=repetition_penalty,
             reasoning_effort=reasoning_effort,
-            tool_defines=[t.tool_define for t in filtered_tools.values()],
+            tool_defines=tool_defines,
         )
+        adapted_client = _adapt_openai_client(self.openai_client)
+        model = init_chat_model(
+            model_provider="openai",
+            root_async_client=adapted_client,
+            async_client=adapted_client,
+            use_responses_api=True,
+            output_version="responses/v1",
+            **params,
+        )
+        if tool_defines:
+            model = model.bind_tools(tool_defines)
 
         # Thêm system message
         system_message = self.get_system_message(meta)
@@ -627,24 +698,18 @@ class Agent:
                     t0 = time.perf_counter()
                     t0_wall = time.time()
                     try:
-                        stream = await self.openai_client.responses.create(
-                            input=to_responses_input(messages),
-                            stream=True,
-                            **params,
+                        stream = model.astream(to_jsonable(messages))
+                        reasoning_content, message, first_response_time, end_response_time, stream_meta = (
+                            await process_responses_stream(
+                                stream,
+                                postprocess_func=self.postprocess_func,
+                                print_output=False,
+                            )
                         )
                     except APIStatusError as e:
                         if _is_context_length_error(e):
                             raise ContextLengthExceededError() from e
                         raise
-
-                    # Xử lý stream
-                    reasoning_content, message, first_response_time, end_response_time, stream_meta = (
-                        await process_responses_stream(
-                            stream,
-                            postprocess_func=self.postprocess_func,
-                            print_output=False,
-                        )
-                    )
 
                     tool_calls = message["tool_calls"]
                     finish_reason = stream_meta["finish_reason"]
@@ -672,19 +737,13 @@ class Agent:
                     # Gọi đến LLM (non-stream)
                     t0 = time.perf_counter()
                     try:
-                        response = await self.openai_client.responses.create(
-                            input=to_responses_input(messages),
-                            stream=False,
-                            **params,
-                        )
+                        response = await model.ainvoke(to_jsonable(messages))
                     except APIStatusError as e:
                         if _is_context_length_error(e):
                             raise ContextLengthExceededError() from e
                         raise
                     first_response_time = end_response_time = time.perf_counter()
 
-                    # `output` là list item có kiểu — reasoning và function_call nằm
-                    # chung danh sách với message nên phải lọc theo `type`.
                     reasoning_content, content, tool_calls = responses_to_message(
                         response, self.postprocess_func
                     )
@@ -695,17 +754,18 @@ class Agent:
                     }
 
                     finish_reason = finish_reason_from_response(response, bool(tool_calls))
+                    response_metadata = response.response_metadata or {}
 
                     _span.set_attribute("response.id", response.id or "")
-                    _span.set_attribute("gen_ai.response.model", response.model or "")
+                    _span.set_attribute("gen_ai.response.model", response_metadata.get("model_name") or response_metadata.get("model") or "")
                     _span.set_attribute("response.finish_reason", finish_reason)
                     _span.set_attribute("response.reasoning", reasoning_content or "")
-                    if response.usage:
+                    if response.usage_metadata:
                         _set_genai_usage(
                             _span,
-                            input_tokens=response.usage.input_tokens or 0,
-                            output_tokens=response.usage.output_tokens or 0,
-                            total_tokens=response.usage.total_tokens or 0,
+                            input_tokens=response.usage_metadata.get("input_tokens") or 0,
+                            output_tokens=response.usage_metadata.get("output_tokens") or 0,
+                            total_tokens=response.usage_metadata.get("total_tokens") or 0,
                         )
                     _span.set_attribute("gen_ai.output.messages", _genai_output_messages_json(message))
             # finish_reason == "length": LLM bị cắt giữa chừng vì chạm trần context window.
@@ -1120,6 +1180,7 @@ class Agent:
         ))
         meta["_effective_allowed_agents"] = effective_allowed_agents
         filtered_tools = self.get_filtered_tools(effective_allowed_agents)
+        tool_defines = [t.tool_define for t in filtered_tools.values()]
 
         params = _build_responses_params(
             model_name=self.model_name,
@@ -1131,8 +1192,19 @@ class Agent:
             frequency_penalty=frequency_penalty,
             repetition_penalty=repetition_penalty,
             reasoning_effort=reasoning_effort,
-            tool_defines=[t.tool_define for t in filtered_tools.values()],
+            tool_defines=tool_defines,
         )
+        adapted_client = _adapt_openai_client(self.openai_client)
+        model = init_chat_model(
+            model_provider="openai",
+            root_async_client=adapted_client,
+            async_client=adapted_client,
+            use_responses_api=True,
+            output_version="responses/v1",
+            **params,
+        )
+        if tool_defines:
+            model = model.bind_tools(tool_defines)
 
         system_message = self.get_system_message(meta)
         if system_message:
@@ -1207,13 +1279,27 @@ class Agent:
 
                 # Thời điểm model bắt đầu sinh phản hồi đầu (TTFT)
                 first_response_wall = None
+                final_response: AIMessageChunk | None = None
 
                 try:
-                    stream = await self.openai_client.responses.create(
-                        input=to_responses_input(messages),
-                        stream=True,
-                        **params,
-                    )
+                    async for chunk in model.astream(to_jsonable(messages)):
+                        text_delta = chunk.text
+                        reasoning_delta = "".join(
+                            str(block["reasoning"])
+                            for block in chunk.content_blocks
+                            if block.get("type") == "reasoning" and block.get("reasoning")
+                        )
+                        if (
+                            reasoning_delta or text_delta or chunk.tool_call_chunks or chunk.tool_calls
+                        ) and first_response_wall is None:
+                            first_response_wall = time.time()
+                        if text_delta:
+                            message_content += text_delta
+                            yield f"data: {json.dumps({'type': 'token', 'content': text_delta}, ensure_ascii=False)}\n\n"
+                        if reasoning_delta:
+                            reasoning_content += reasoning_delta
+                            yield f"data: {json.dumps({'type': 'reasoning', 'content': reasoning_delta}, ensure_ascii=False)}\n\n"
+                        final_response = chunk if final_response is None else final_response + chunk
                 except APIStatusError as e:
                     if _is_context_length_error(e):
                         _span.set_status(
@@ -1223,46 +1309,7 @@ class Agent:
                         return
                     raise
 
-                # `/responses` stream là protocol event có kiểu: text, reasoning và
-                # arguments tool call là các `event.type` riêng, xen kẽ nhau.
-                stream_tool_aggregator = ResponseToolAggregator()
-                final_response = None
-
-                async for event in stream:
-                    event_type = event.type
-
-                    if event_type == "response.created":
-                        response_id = event.response.id
-                        response_model = event.response.model
-                        continue
-
-                    if first_response_wall is None:
-                        first_response_wall = time.time()
-
-                    if event_type == "response.output_text.delta":
-                        message_content += event.delta
-                        yield f"data: {json.dumps({'type': 'token', 'content': event.delta}, ensure_ascii=False)}\n\n"
-
-                    elif event_type in (
-                        "response.reasoning_summary_text.delta",
-                        "response.reasoning_text.delta",
-                    ):
-                        reasoning_content += event.delta
-                        yield f"data: {json.dumps({'type': 'reasoning', 'content': event.delta}, ensure_ascii=False)}\n\n"
-
-                    elif event_type == "response.output_item.added":
-                        if event.item.type == "function_call":
-                            stream_tool_aggregator.add_item(event.output_index, event.item)
-
-                    elif event_type == "response.function_call_arguments.delta":
-                        stream_tool_aggregator.add_arguments_delta(
-                            event.output_index, event.delta
-                        )
-
-                    elif event_type in ("response.completed", "response.incomplete"):
-                        final_response = event.response
-
-                tool_calls = stream_tool_aggregator.aggregate()
+                _, _, tool_calls = responses_to_message(final_response, self.postprocess_func)
                 finish_reason = finish_reason_from_response(final_response, bool(tool_calls))
                 postprocessed_content = self.postprocess_func(message_content)
 
@@ -1272,14 +1319,17 @@ class Agent:
                     "tool_calls": tool_calls,
                 }
 
-                if final_response is not None and final_response.usage:
-                    _set_genai_usage(
-                        _span,
-                        input_tokens=final_response.usage.input_tokens or 0,
-                        output_tokens=final_response.usage.output_tokens or 0,
-                        total_tokens=final_response.usage.total_tokens or 0,
-                    )
-
+                if final_response is not None:
+                    response_metadata = final_response.response_metadata or {}
+                    response_id = str(final_response.id or response_metadata.get("id") or "")
+                    response_model = str(response_metadata.get("model_name") or response_metadata.get("model") or "")
+                    if final_response.usage_metadata:
+                        _set_genai_usage(
+                            _span,
+                            input_tokens=final_response.usage_metadata.get("input_tokens") or 0,
+                            output_tokens=final_response.usage_metadata.get("output_tokens") or 0,
+                            total_tokens=final_response.usage_metadata.get("total_tokens") or 0,
+                        )
                 _span.set_attribute("response.id", response_id)
                 _span.set_attribute("gen_ai.response.model", response_model)
                 _span.set_attribute("response.finish_reason", finish_reason)
