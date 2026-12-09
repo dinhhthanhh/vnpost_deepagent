@@ -1,74 +1,92 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: agent-framework-postgres
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-vnpost}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vnpost_secret}
-      POSTGRES_DB: ${POSTGRES_DB:-vnpost_ai}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vnpost} -d ${POSTGRES_DB:-vnpost_ai}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
-  adminer:
-    image: adminer:latest
-    container_name: agent-framework-adminer
-    ports:
-      - "${ADMINER_PORT:-8080}:8080"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
-  qdrant:
-    image: qdrant/qdrant:latest
-    container_name: agent-framework-qdrant
-    ports:
-      - "${QDRANT_PORT:-6333}:6333"
-    volumes:
-      - qdrant_data:/qdrant/storage
-    restart: unless-stopped
-
-  agent-api:
+  hello-goodbye-agent:
     build:
       context: .
       dockerfile: Dockerfile
-    image: reusable-ai-agent-framework:latest
-    container_name: agent-framework-api
-    ports:
-      - "${APP_PORT:-8000}:8000"
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://ai.vnpost.vn/vllm-qwen38-27b/v1}
-      LLM_API_KEY: ${LLM_API_KEY:-no-key}
-      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3.8-27B-FP8}
-      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
-      LLM_DEEP_REASONING_EFFORT: ${LLM_DEEP_REASONING_EFFORT:-medium}
-      LLM_TIMEOUT: ${LLM_TIMEOUT:-45.0}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://ai.vnpost.vn/vllm-bge-m3/v1}
-      RERANKER_ENABLED: ${RERANKER_ENABLED:-true}
-      RERANKER_URL: ${RERANKER_URL:-https://ai.vnpost.vn/vllm-qwen3-reranker-8b/rerank}
-      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
-      QDRANT_COLLECTION_NAME: ${QDRANT_COLLECTION_NAME:-research_documents}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://vnpost:vnpost_secret@postgres:5432/vnpost_ai}
-      DEFAULT_USER_ID: ${DEFAULT_USER_ID:-researcher_01}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      qdrant:
-        condition: service_started
+    image: python-3-13-uv
+    pull_policy: never
+    container_name: host-agent
+    working_dir: /app
     restart: unless-stopped
+    ports:
+      - 11002:11001
+    volumes:
+      - ./hello-goodbye-agent:/app
+      - /app/.venv
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
 
-volumes:
-  postgres_data:
-  qdrant_data:
+      # LLM gateway / vLLM
+      - LLM_BASE_URL=${LLM_BASE_URL}
+      - LLM_API_KEY=${LLM_API_KEY}
+      - MODEL_NAME=${MODEL_NAME}
+
+      # Agent card
+      - AGENT_NAME=Hello Goodbye Agent
+      - AGENT_URL=http://hello-goodbye-agent:11001/a2a/
+
+      # Agent params
+      - REMOTE_AGENT_URLS=[]
+      - DEFAULT_ALLOWED_AGENTS=[]
+
+      # # Sampling params for thinking
+      # - DEFAULT_TEMPERATURE=1.0
+      # - DEFAULT_TOP_P=0.95
+      # - DEFAULT_TOP_K=20
+      # - DEFAULT_MIN_P=0.0
+      # - DEFAULT_PRESENCE_PENALTY=1.5
+      # - DEFAULT_REPETITION_PENALTY=1.0
+      # - DEFAULT_FREQUENCY_PENALTY=0.0
+      # - DEFAULT_REASONING_EFFORT=enable
+
+      # Sampling params for non-thinking
+      - DEFAULT_TEMPERATURE=0.7
+      - DEFAULT_TOP_P=0.80
+      - DEFAULT_TOP_K=20
+      - DEFAULT_MIN_P=0.0
+      - DEFAULT_PRESENCE_PENALTY=1.5
+      - DEFAULT_REPETITION_PENALTY=1.0
+      - DEFAULT_FREQUENCY_PENALTY=0.0
+      - DEFAULT_REASONING_EFFORT=${DEFAULT_REASONING_EFFORT}
+
+      # MLflow prompt
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI}
+      - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME}
+      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD}
+      - SYSTEM_PROMPT_REF=${SYSTEM_PROMPT_REF}
+      - SYSTEM_PROMPT_CACHE_TTL=${SYSTEM_PROMPT_CACHE_TTL}
+
+      # Otel
+      - OTEL_SERVICE_NAME=hello-goodbye-agent
+      - OTEL_EXPORTER_ENDPOINT=${OTEL_EXPORTER_ENDPOINT}
+
+    command: >
+      sh -c "uv run uvicorn agent_server:app --host 0.0.0.0 --port 11001 --workers 1"
+
+    # depends_on:
+    #   random_agent:
+    #     condition: service_healthy
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/11001 && echo -e 'GET /healthz HTTP/1.1\r
+
+            Host: localhost\r
+
+            Connection: close\r
+
+            \r
+
+            ' >&3 && grep -q '200 OK' <&3"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 1
+      start_period: 300s

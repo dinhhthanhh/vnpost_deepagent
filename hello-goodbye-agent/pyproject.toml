@@ -1,0 +1,27 @@
+[project]
+name = "mcp-server-template"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "a2a-sdk>=0.3.1",
+    "concurrent-log-handler>=0.9.28",
+    "fastapi[standard]>=0.119.0",
+    "mcp[cli]>=1.19.0",
+    "mlflow>=3.0",
+    "openai>=1.99.9",
+    "opentelemetry-distro>=0.62b1",
+    "opentelemetry-exporter-otlp>=1.41.1",
+    "opentelemetry-instrumentation-fastapi>=0.62b1",
+    "opentelemetry-processor-baggage>=0.62b1",
+    "python-dotenv>=1.1.1",
+]
+
+[dependency-groups]
+# Only needed by the eval scripts (eval/agent, eval/retrieval); not installed in the
+# production image. Run with: uv run --group eval python eval/agent/eval_agent.py ...
+eval = [
+    "pandas>=2.2.0",
+    "openpyxl>=3.1.0",
+]

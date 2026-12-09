@@ -1,0 +1,22 @@
+{
+  "description": "Hello Good bye Agent",
+  "version": "1.0.0",
+  "defaultInputModes": ["text"],
+  "defaultOutputModes": ["text"],
+  "capabilities": {
+    "streaming": true
+  },
+  "skills": [
+    {
+      "id": "tao_loi_chao_va_tam_biet",
+      "name": "Tạo lời chào và tạm biệt",
+      "description": "Đưa ra lời chào hoặc lời tạm biệt khi được cung cấp tên người cụ thể.",
+      "tags": [],
+      "examples": [
+        "Tạo lời chào cho John",
+        "Gửi lời chào tới Tom",
+        "Nói tạm biệt với Scott"
+      ]
+    }
+  ]
+}
