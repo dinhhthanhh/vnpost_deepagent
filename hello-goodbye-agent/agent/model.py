@@ -1,5 +1,6 @@
 """Chuẩn hóa tùy chọn gọi model, nhận diện lỗi ngữ cảnh và khởi tạo LangChain ChatModel."""
 
+import json
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -12,6 +13,10 @@ from openai import APIStatusError
 from openai.types.responses import ResponseReasoningSummaryTextDeltaEvent
 
 _ValueT = TypeVar("_ValueT")
+
+# Khóa bọc tạm cho `function_call.arguments` là JSON hợp lệ nhưng không phải object (vd. list/số)
+# nhằm tránh `langchain-openai` dựng `AIMessage(tool_calls=[...])` với `args` không phải dict.
+NON_DICT_ARGS_KEY = "__non_dict_tool_arguments__"
 
 _VALID_REASONING_EFFORTS = frozenset(
     {"", "minimal", "low", "medium", "high", "xhigh", "none", "enable", "disable"}
@@ -198,22 +203,54 @@ async def normalize_vllm_stream(stream: Any) -> AsyncIterator[AsyncIterator[Any]
         yield _iter_events(stream)
 
 
+def _guard_non_dict_tool_arguments(response: Any) -> Any:
+    """Bọc tạm `function_call.arguments` không phải JSON object trước khi `langchain-openai` parse."""
+    output_items = getattr(response, "output", None)
+    if not output_items:
+        return response
+
+    updated_items: list[Any] = []
+    changed = False
+    for item in output_items:
+        raw_arguments = getattr(item, "arguments", None)
+        if getattr(item, "type", None) == "function_call" and isinstance(raw_arguments, str):
+            try:
+                parsed_arguments = json.loads(raw_arguments, strict=False)
+            except json.JSONDecodeError:
+                updated_items.append(item)
+                continue
+            if not isinstance(parsed_arguments, dict):
+                wrapped = json.dumps({NON_DICT_ARGS_KEY: raw_arguments}, ensure_ascii=False)
+                updated_items.append(item.model_copy(update={"arguments": wrapped}))
+                changed = True
+                continue
+        updated_items.append(item)
+
+    return response.model_copy(update={"output": updated_items}) if changed else response
+
+
 def adapt_openai_client(openai_client: Any) -> Any:
     """Bọc `AsyncOpenAI` sẵn có để tái sử dụng cho `init_chat_model`.
 
     Giữ nguyên cơ chế xác thực tùy chỉnh của client (header `apikey` thay vì Bearer token),
-    chèn `normalize_vllm_stream` cho nhánh streaming và tương thích với client giả lập không
-    có thuộc tính `with_raw_response`.
+    chèn `normalize_vllm_stream` cho nhánh streaming, bọc tạm `function_call.arguments` không
+    phải JSON object và tương thích với client giả lập không có `with_raw_response`.
     """
     original_responses = openai_client.responses
 
     async def _create(**kwargs: Any) -> Any:
         result = await original_responses.create(**kwargs)
-        return normalize_vllm_stream(result) if kwargs.get("stream") else result
+        if kwargs.get("stream"):
+            return normalize_vllm_stream(result)
+        return _guard_non_dict_tool_arguments(result)
 
     async def _raw_create(**kwargs: Any) -> Any:
         if hasattr(original_responses, "with_raw_response") and not kwargs.get("stream"):
-            return await original_responses.with_raw_response.create(**kwargs)
+            raw_response = await original_responses.with_raw_response.create(**kwargs)
+            return SimpleNamespace(
+                parse=lambda: _guard_non_dict_tool_arguments(raw_response.parse()),
+                headers=raw_response.headers,
+            )
         parsed = await _create(**kwargs)
         return SimpleNamespace(parse=lambda: parsed, headers={})
 

@@ -14,7 +14,7 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 from otel_helpers import set_request_attributes
 
-from .utils import FunctionCall
+from .utils import FunctionCall, normalize_tool_name
 
 _TOOL_ERROR_MESSAGE = "Đã xảy ra lỗi khi gọi tool"
 
@@ -31,10 +31,13 @@ def unpack_tool_output(raw_output: Any) -> tuple[str, Any]:
     Các đầu ra khác được giữ nguyên dạng chuỗi `str(raw_output)` với `artifact = None`.
     """
     content = str(raw_output)
-    try:
-        parsed = json.loads(content)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return content, None
+    if isinstance(raw_output, dict):
+        parsed: Any = raw_output
+    else:
+        try:
+            parsed = json.loads(content)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return content, None
 
     if isinstance(parsed, dict):
         keys = set(parsed.keys())
@@ -96,7 +99,20 @@ class Tool:
             meta: Metadata của request truyền kèm xuống MCP server hoặc remote agent A2A.
         """
         if self._structured_tool is not None:
-            return self._structured_tool
+            if self._structured_tool.response_format == "content_and_artifact":
+                return self._structured_tool
+            base_tool = self._structured_tool
+
+            async def _run_local(**kwargs: Any) -> tuple[str, Any]:
+                return unpack_tool_output(await base_tool.ainvoke(kwargs))
+
+            return StructuredTool.from_function(
+                coroutine=_run_local,
+                name=base_tool.name,
+                description=base_tool.description or "",
+                args_schema=base_tool.args_schema,
+                response_format="content_and_artifact",
+            )
 
         schema = self.tool_define.get("function", self.tool_define)
 
@@ -130,11 +146,6 @@ class ToolExecutionResult:
     content: str
     additional_data: Any
     elapsed_seconds: float
-
-
-def normalize_tool_name(raw_name: str) -> str:
-    """Cắt bỏ hậu tố đặc biệt bắt đầu bằng `<|` do một số model vLLM sinh dư sau tên tool."""
-    return raw_name.split("<|")[0]
 
 
 async def _invoke_structured_tool(

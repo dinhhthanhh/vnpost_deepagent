@@ -8,13 +8,13 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
 from otel_helpers import set_request_attributes
 from pydantic import BaseModel
 
-from .model import RequestOptions
+from .model import NON_DICT_ARGS_KEY, RequestOptions
 
 # Giá trị `incomplete_details.reason` khi phản hồi chạm trần output của endpoint `/responses`.
 _INCOMPLETE_MAX_OUTPUT = "max_output_tokens"
@@ -133,18 +133,121 @@ def finish_reason_from_response(response: Any, has_tool_calls: bool) -> str:
     return _FINISH_TOOL_CALLS if has_tool_calls else _FINISH_STOP
 
 
+def normalize_tool_name(raw_name: str) -> str:
+    """Cắt bỏ hậu tố đặc biệt bắt đầu bằng `<|` do một số model vLLM sinh dư sau tên tool."""
+    return raw_name.split("<|")[0]
+
+
+def _unwrap_raw_arguments(raw_arguments: str) -> str:
+    """Khôi phục chuỗi `arguments` gốc nếu đã được `adapt_openai_client` bọc tạm bằng `NON_DICT_ARGS_KEY`."""
+    try:
+        parsed = json.loads(raw_arguments)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return raw_arguments
+    if isinstance(parsed, dict) and set(parsed.keys()) == {NON_DICT_ARGS_KEY}:
+        return str(parsed[NON_DICT_ARGS_KEY])
+    return raw_arguments
+
+
 def _to_function_call(item: Mapping[str, Any], *, serialize_arguments: bool) -> FunctionCall:
     """Chuyển một mục `tool_calls` hoặc `invalid_tool_calls` của LangChain sang `FunctionCall`."""
     raw_arguments = item.get("args")
-    arguments = (
-        json.dumps(raw_arguments or {}, ensure_ascii=False)
-        if serialize_arguments
-        else str(raw_arguments or "")
-    )
+    if serialize_arguments:
+        if isinstance(raw_arguments, Mapping) and set(raw_arguments.keys()) == {NON_DICT_ARGS_KEY}:
+            arguments = str(raw_arguments[NON_DICT_ARGS_KEY])
+        else:
+            arguments = json.dumps(raw_arguments or {}, ensure_ascii=False)
+    else:
+        arguments = str(raw_arguments or "")
     return FunctionCall(
         id=str(item.get("id") or ""),
-        function=FunctionCallFunction(name=str(item.get("name") or ""), arguments=arguments),
+        function=FunctionCallFunction(
+            name=normalize_tool_name(str(item.get("name") or "")),
+            arguments=arguments,
+        ),
     )
+
+
+def _extract_raw_function_calls(response: Any) -> list[FunctionCall]:
+    """Đọc block `type == "function_call"` gốc trong `response.content` để không mất JSON lỗi khi stream."""
+    raw_content = getattr(response, "content", None)
+    if not isinstance(raw_content, list):
+        return []
+    return [
+        FunctionCall(
+            id=str(block.get("call_id") or block.get("id") or ""),
+            function=FunctionCallFunction(
+                name=normalize_tool_name(str(block.get("name") or "")),
+                arguments=_unwrap_raw_arguments(str(block.get("arguments") or "")),
+            ),
+        )
+        for block in raw_content
+        if isinstance(block, Mapping) and block.get("type") == "function_call"
+    ]
+
+
+def to_model_messages(serialized_messages: Sequence[dict[str, Any]]) -> list[Any]:
+    """Chuyển lịch sử message sang đầu vào an toàn cho `model.ainvoke()` / `model.astream()`.
+
+    Khi message `assistant` chứa tool call có `arguments` không phải chuỗi JSON object hợp lệ
+    (ví dụ JSON bị gãy cú pháp do LLM sinh ở vòng trước), bộ chuyển đổi dict mặc định của
+    `langchain_core` sẽ raise `JSONDecodeError`. Hàm này chuyển riêng các message đó sang
+    `AIMessage` tách rõ `tool_calls` và `invalid_tool_calls` để payload gửi `/v1/responses`
+    vẫn giữ nguyên chuỗi thô cho LLM tự sửa ở lượt kế tiếp.
+    """
+    converted: list[Any] = []
+    for message in serialized_messages:
+        raw_tool_calls = message.get("tool_calls")
+        if message.get("role") != "assistant" or not raw_tool_calls:
+            converted.append(message)
+            continue
+
+        valid_tool_calls: list[dict[str, Any]] = []
+        invalid_tool_calls: list[dict[str, Any]] = []
+        has_openai_shape = True
+        for tool_call in raw_tool_calls:
+            if not isinstance(tool_call, Mapping) or "function" not in tool_call:
+                has_openai_shape = False
+                break
+            function_data = tool_call.get("function") or {}
+            call_id = str(tool_call.get("id") or "")
+            name = normalize_tool_name(str(function_data.get("name") or ""))
+            raw_arguments = function_data.get("arguments")
+            try:
+                parsed_arguments = (
+                    json.loads(raw_arguments)
+                    if isinstance(raw_arguments, str)
+                    else raw_arguments
+                )
+            except (json.JSONDecodeError, TypeError, ValueError):
+                parsed_arguments = None
+
+            if isinstance(parsed_arguments, dict):
+                valid_tool_calls.append(
+                    {"id": call_id, "name": name, "args": parsed_arguments, "type": "tool_call"}
+                )
+            else:
+                invalid_tool_calls.append(
+                    {
+                        "id": call_id,
+                        "name": name,
+                        "args": "" if raw_arguments is None else str(raw_arguments),
+                        "error": "Invalid tool call arguments JSON",
+                        "type": "invalid_tool_call",
+                    }
+                )
+
+        if has_openai_shape and invalid_tool_calls:
+            converted.append(
+                AIMessage(
+                    content=message.get("content") or "",
+                    tool_calls=valid_tool_calls,
+                    invalid_tool_calls=invalid_tool_calls,
+                )
+            )
+        else:
+            converted.append(message)
+    return converted
 
 
 async def process_responses_stream(
@@ -228,7 +331,7 @@ def responses_to_message(
     if response is None:
         return "", "", []
 
-    tool_calls = [
+    tool_calls = _extract_raw_function_calls(response) or [
         *(_to_function_call(item, serialize_arguments=True) for item in response.tool_calls or ()),
         *(
             _to_function_call(item, serialize_arguments=False)

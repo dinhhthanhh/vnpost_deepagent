@@ -61,6 +61,7 @@ from .utils import (
     set_root_span_input,
     set_root_span_output,
     to_jsonable,
+    to_model_messages,
 )
 
 __all__ = [
@@ -464,6 +465,7 @@ class Agent:
             step_started_at = time.perf_counter()
             apply_terminology_hint(turn.messages, turn.base_system_message, self.abbr)
             serialized_messages = to_jsonable(turn.messages)
+            model_messages = to_model_messages(serialized_messages)
 
             with _tracer.start_as_current_span(
                 "generate-response", context=turn.parent_span_context
@@ -491,7 +493,7 @@ class Agent:
                             end_response_time,
                             stream_meta,
                         ) = await process_responses_stream(
-                            turn.model.astream(serialized_messages),
+                            turn.model.astream(model_messages),
                             postprocess_func=self.postprocess_func,
                             print_output=False,
                         )
@@ -523,7 +525,7 @@ class Agent:
                     )
                 else:
                     try:
-                        response = await turn.model.ainvoke(serialized_messages)
+                        response = await turn.model.ainvoke(model_messages)
                     except APIStatusError as error:
                         if is_context_length_error(error):
                             raise ContextLengthExceededError() from error
@@ -613,6 +615,7 @@ class Agent:
         while True:
             apply_terminology_hint(turn.messages, turn.base_system_message, self.abbr)
             serialized_messages = to_jsonable(turn.messages)
+            model_messages = to_model_messages(serialized_messages)
             reasoning_content = ""
             message_content = ""
 
@@ -635,7 +638,7 @@ class Agent:
                 final_response: AIMessageChunk | None = None
 
                 try:
-                    async for chunk in turn.model.astream(serialized_messages):
+                    async for chunk in turn.model.astream(model_messages):
                         text_delta = chunk.text
                         reasoning_delta = extract_reasoning_text(chunk.content_blocks)
                         if (
