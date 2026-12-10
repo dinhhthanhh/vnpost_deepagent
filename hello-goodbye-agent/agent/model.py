@@ -11,7 +11,7 @@ from langchain_core.tools import BaseTool
 from openai import APIStatusError
 from openai.types.responses import ResponseReasoningSummaryTextDeltaEvent
 
-_T = TypeVar("_T")
+_ValueT = TypeVar("_ValueT")
 
 _VALID_REASONING_EFFORTS = frozenset(
     {"", "minimal", "low", "medium", "high", "xhigh", "none", "enable", "disable"}
@@ -47,9 +47,9 @@ class RequestOptions:
 def _parse_optional(
     meta: dict[str, Any],
     key: str,
-    caster: Callable[[Any], _T],
-    default: _T,
-) -> _T:
+    caster: Callable[[Any], _ValueT],
+    default: _ValueT,
+) -> _ValueT:
     """Đọc và ép kiểu một trường từ `meta`; quay về `default` nếu thiếu hoặc sai kiểu."""
     value = meta.get(key)
     if value is None or isinstance(value, bool):
@@ -70,18 +70,19 @@ def parse_request_options(
     Không ghi đè `meta["allowed_agents"]` để tránh lan truyền danh sách `default_allowed_agents`
     của agent hiện tại xuống các remote agent phía sau.
     """
-    raw_allowed = meta.get("allowed_agents")
+    raw_allowed_agents = meta.get("allowed_agents")
     allowed_agents = (
-        raw_allowed
-        if isinstance(raw_allowed, list) and all(isinstance(item, str) for item in raw_allowed)
+        raw_allowed_agents
+        if isinstance(raw_allowed_agents, list)
+        and all(isinstance(agent_name, str) for agent_name in raw_allowed_agents)
         else []
     )
     effective_allowed_agents = list(set(allowed_agents) | set(default_allowed_agents))
 
-    raw_effort = meta.get("reasoning_effort")
+    raw_reasoning_effort = meta.get("reasoning_effort")
     reasoning_effort = defaults.reasoning_effort
-    if raw_effort is not None:
-        candidate = str(raw_effort).strip().lower()
+    if raw_reasoning_effort is not None:
+        candidate = str(raw_reasoning_effort).strip().lower()
         if candidate in _VALID_REASONING_EFFORTS:
             reasoning_effort = candidate
 
@@ -102,18 +103,18 @@ def parse_request_options(
     )
 
 
-def is_context_length_error(exc: APIStatusError) -> bool:
+def is_context_length_error(error: APIStatusError) -> bool:
     """Kiểm tra lỗi HTTP từ LLM/proxy có xuất phát từ việc vượt context window hay không.
 
     Nhận diện nhiều dấu hiệu khác nhau giữa các phiên bản vLLM và proxy:
     - HTTP 413 Request Entity Too Large: proxy chặn do body request quá lớn.
     - HTTP 400 kèm thông điệp vượt độ dài ngữ cảnh hoặc ngân sách sinh token bằng 0.
     """
-    status = getattr(exc, "status_code", None)
-    if status == 413:
+    status_code = getattr(error, "status_code", None)
+    if status_code == 413:
         return True
-    if status == 400:
-        message = str(exc).lower()
+    if status_code == 400:
+        message = str(error).lower()
         return (
             "maximum context length" in message
             or "max_tokens must be at least 1" in message
@@ -137,27 +138,27 @@ def build_responses_params(model_name: str, options: RequestOptions) -> dict[str
     if options.top_p is not None:
         params["top_p"] = options.top_p
 
-    extra_body: dict[str, Any] = {}
-    optional_extra = (
-        ("presence_penalty", options.presence_penalty),
-        ("frequency_penalty", options.frequency_penalty),
-        ("top_k", options.top_k),
-        ("min_p", options.min_p),
-        ("repetition_penalty", options.repetition_penalty),
-    )
-    for name, value in optional_extra:
-        if value is not None:
-            extra_body[name] = value
+    extra_body = {
+        name: value
+        for name, value in (
+            ("presence_penalty", options.presence_penalty),
+            ("frequency_penalty", options.frequency_penalty),
+            ("top_k", options.top_k),
+            ("min_p", options.min_p),
+            ("repetition_penalty", options.repetition_penalty),
+        )
+        if value is not None
+    }
 
     # OpenAI `reasoning.effort` chỉ nhận các mức chuẩn; giá trị đặc thù backend được gửi qua extra_body.
-    effort = options.reasoning_effort
-    if effort in ("low", "medium", "high"):
-        params["reasoning"] = {"effort": effort}
-    elif effort in ("minimal", "xhigh", "none"):
-        extra_body.setdefault("reasoning_effort", effort)
-    elif effort == "enable":
+    reasoning_effort = options.reasoning_effort
+    if reasoning_effort in ("low", "medium", "high"):
+        params["reasoning"] = {"effort": reasoning_effort}
+    elif reasoning_effort in ("minimal", "xhigh", "none"):
+        extra_body.setdefault("reasoning_effort", reasoning_effort)
+    elif reasoning_effort == "enable":
         extra_body.setdefault("chat_template_kwargs", {"enable_thinking": True})
-    elif effort == "disable":
+    elif reasoning_effort == "disable":
         extra_body.setdefault("chat_template_kwargs", {"enable_thinking": False})
 
     if extra_body:
@@ -204,17 +205,15 @@ def adapt_openai_client(openai_client: Any) -> Any:
     chèn `normalize_vllm_stream` cho nhánh streaming và tương thích với client giả lập không
     có thuộc tính `with_raw_response`.
     """
-    orig_responses = openai_client.responses
+    original_responses = openai_client.responses
 
     async def _create(**kwargs: Any) -> Any:
-        result = await orig_responses.create(**kwargs)
-        if kwargs.get("stream"):
-            return normalize_vllm_stream(result)
-        return result
+        result = await original_responses.create(**kwargs)
+        return normalize_vllm_stream(result) if kwargs.get("stream") else result
 
     async def _raw_create(**kwargs: Any) -> Any:
-        if hasattr(orig_responses, "with_raw_response") and not kwargs.get("stream"):
-            return await orig_responses.with_raw_response.create(**kwargs)
+        if hasattr(original_responses, "with_raw_response") and not kwargs.get("stream"):
+            return await original_responses.with_raw_response.create(**kwargs)
         parsed = await _create(**kwargs)
         return SimpleNamespace(parse=lambda: parsed, headers={})
 
@@ -234,16 +233,15 @@ def build_chat_model(
     structured_tools: Sequence[BaseTool],
 ) -> Any:
     """Khởi tạo chat model LangChain dùng Responses API và gắn danh sách `BaseTool`."""
-    params = build_responses_params(model_name=model_name, options=options)
     adapted_client = adapt_openai_client(openai_client)
+    # Bắt buộc truyền cả `root_async_client` và `async_client` vì `BaseChatOpenAI.validate_environment`
+    # sẽ khởi tạo lại `AsyncOpenAI` mặc định và ghi đè `root_async_client` nếu `async_client` rỗng.
     model = init_chat_model(
         model_provider="openai",
         root_async_client=adapted_client,
         async_client=adapted_client,
         use_responses_api=True,
         output_version="responses/v1",
-        **params,
+        **build_responses_params(model_name=model_name, options=options),
     )
-    if structured_tools:
-        return model.bind_tools(list(structured_tools))
-    return model
+    return model.bind_tools(list(structured_tools)) if structured_tools else model

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     default_reasoning_effort: str
     remote_agent_urls: list[str] = []
     default_allowed_agents: list[str] = []
+    mcp_config_file: str = ".mcp.json"
     terminology_file: str = "terminology.json"
     mlflow_tracking_uri: str = ""
     system_prompt_ref: str = ""

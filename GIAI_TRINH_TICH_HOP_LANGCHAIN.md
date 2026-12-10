@@ -735,3 +735,39 @@ Trên 6 kịch bản đối chiếu (`invoke` non-stream, `invoke` stream + reas
 - **Unit tests gốc trong container `vnpost-deepagent` (`pytest-9.2.0`, Python `3.13.18`, `openai 2.29.0`):** `22 passed, 1 warning in 4.67s` (gồm `test_agent_generate_response_output`, `test_agent_tool_span_parentage`, `test_stream_invoke`, `test_stream_invoke_otel`, `test_mcp_tool_wrapper`, `test_otel_helpers`).
 - **Kiểm tra live trên container `vnpost-deepagent` (`http://localhost:11003`, trạng thái `healthy`):** Gọi thành công `GET /healthz`, `GET /terminology`, `POST /chat/` (hỏi đáp thường và gọi MCP `greet` tách `additional_data`), `POST /chat/stream` (TTFT `0.73s`, `1.910` ký tự reasoning, đủ chuỗi `reasoning → tool_start → tool_result → reasoning → token → done → [DONE]`), `POST /chat/with_suggestions` (`5` gợi ý), `GET /a2a/.well-known/agent-card.json` và `POST /a2a/` (`message/send`).
 - **MCP server thật qua 3 transport:** STDIO (`0.0053s`), SSE (`0.0050s`) và Streamable HTTP (`0.0089s`) đều nạp đủ `['greet', 'bye', 'get_secret_data']` và thực thi `greet` thành công.
+
+---
+
+## CẤU HÌNH MCP CHUẨN `.mcp.json` & TỐI ƯU HIỆU NĂNG
+
+### 1. Nạp MCP server theo định dạng `.mcp.json` (chuẩn Claude)
+- Bổ sung file cấu hình [hello-goodbye-agent/.mcp.json](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/.mcp.json) (mặc định khai báo `hello-goodbye` dùng transport `stdio`).
+- Mở rộng [agent/mcp_client.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/mcp_client.py) (`438` dòng) nhưng giữ nguyên `MCPClient.call_tool()` để bảo toàn truyền `meta` và inject trace/baggage OpenTelemetry:
+  - Thêm `MCPServerSpec`, `parse_mcp_servers_config()`, `load_mcp_servers_config()`, `create_mcp_client()` và `log_disabled_mcp_server()`.
+  - Gom logic khởi tạo `ClientSession` và `initialize` lặp lại ở 3 lớp con về `MCPClient._open_session()`.
+  - Hỗ trợ `mcpServers` với `type`: `"stdio"` *(cho phép bỏ trống khi chỉ khai báo `command`)*, `"http"` *(alias `"streamable-http"`, `"streamable_http"`)* và `"sse"`; bắt buộc khai báo `type` khi dùng `url`.
+  - Hỗ trợ `env` (merge đè lên `os.environ`) & `cwd` cho STDIO; `headers`, `timeout` *(đơn vị giây, khớp `MCPClient`)*, `sse_read_timeout` cho SSE / Streamable HTTP; cờ `disabled: true` để tạm tắt server.
+  - Hỗ trợ nội suy `${VAR}` và `${VAR:-default}` trên `command`, `args`, `env`, `cwd`, `url`, `headers` (báo `ValueError` nêu rõ tên biến khi thiếu).
+- Khai báo `mcp_config_file: str = ".mcp.json"` trong [config.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/config.py), nạp trong [agent_server.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent_server.py), thêm biến `MCP_CONFIG_FILE=.mcp.json` vào [docker-compose.yml](file:///C:/Users/admin/Downloads/vnpost_deepagent/docker-compose.yml), và thêm tham số tùy chọn `mcp_config_file` / `mcp_servers_config` trên `Agent` (vẫn giữ 3 tham số danh sách cũ để tương thích ngược).
+
+```json
+{
+  "mcpServers": {
+    "hello-goodbye": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_server"]
+    }
+  }
+}
+```
+
+### 2. Tối ưu hiệu năng & làm sạch mã nguồn
+- **Bỏ gọi trùng MLflow prompt:** Cache `base_system_message` ngay trong `_PreparedTurn` ở [agent/agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py) (`747` dòng), giảm số lần đọc `get_system_message()` từ 2 lần xuống **1 lần/request**.
+- **Giảm serialize lặp:** Tính `tool_defines_json` đúng 1 lần/request, dùng chung `serialized_messages = to_jsonable(turn.messages)` cho cả span OpenTelemetry và `ainvoke()`/`astream()`, và bọc `llm_logger.debug(...)` trong `llm_logger.isEnabledFor(logging.DEBUG)`.
+- **Dọn biến trung gian & tên viết tắt:** Chuẩn hóa tên biến nội bộ rõ nghĩa trên `agent.py`, `model.py` (`247` dòng), `tool.py` (`279` dòng), `utils.py` (`482` dòng) và `servers.py` (`176` dòng); gom `_to_function_call()` trong `utils.py`; giữ nguyên tên công khai (`self.abbr`, `meta`, `tools`) và ghi chú lý do bắt buộc truyền cả `root_async_client` lẫn `async_client` trong `model.py` (`BaseChatOpenAI.validate_environment`).
+
+### 3. Kết quả kiểm chứng sau cập nhật
+- **Kiểm tra tĩnh AST** (gồm cả `mcp_client.py`): không import thừa, không thiếu symbol, không vòng lặp phụ thuộc.
+- **Native `pytest` trong container `vnpost-deepagent`:** **`33 passed, 1 warning in 7.38s`** (22 test gốc + 11 test mới trong [tests/test_mcp_config.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/tests/test_mcp_config.py)).
+- **Live API trên `http://localhost:11003` (`healthy`, log xác nhận nạp `hello-goodbye` từ `.mcp.json`):** `POST /chat/` (`2.46s` câu hỏi thường, `3.11s` gọi `greet`), `POST /chat/stream` (`2.98s`, TTFT `0.52s`, `1.910` ký tự reasoning), `POST /chat/with_suggestions` (`4.52s`, `5` gợi ý), `POST /a2a/` (`1.20s`).

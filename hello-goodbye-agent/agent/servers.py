@@ -52,13 +52,13 @@ class CustomAgentExecutor(AgentExecutor):
             task_id = context.task_id or uuid.uuid4().hex
             context_id = context.context_id or uuid.uuid4().hex
 
-            async for chunk_str in self.agent.stream_invoke(
+            async for raw_chunk in self.agent.stream_invoke(
                 messages=[{"role": "user", "content": context.get_user_input()}],
                 meta=context.metadata,
             ):
-                if not chunk_str.startswith("data: "):
+                if not raw_chunk.startswith("data: "):
                     continue
-                data_body = chunk_str.removeprefix("data: ").strip()
+                data_body = raw_chunk.removeprefix("data: ").strip()
                 if not data_body or data_body == "[DONE]":
                     continue
 
@@ -89,17 +89,15 @@ class CustomAgentExecutor(AgentExecutor):
                             additional_data.extend(message["additional_data"])
 
             if not full_text:
-                await event_queue.enqueue_event(
-                    new_agent_text_message(_EMPTY_OR_OVERFLOW_MESSAGE)
-                )
+                final_payload = _EMPTY_OR_OVERFLOW_MESSAGE
             elif additional_data:
-                wrapped = json.dumps(
+                final_payload = json.dumps(
                     {"result": full_text, "additional_data": additional_data},
                     ensure_ascii=False,
                 )
-                await event_queue.enqueue_event(new_agent_text_message(wrapped))
             else:
-                await event_queue.enqueue_event(new_agent_text_message(full_text))
+                final_payload = full_text
+            await event_queue.enqueue_event(new_agent_text_message(final_payload))
         except ContextLengthExceededError:
             await event_queue.enqueue_event(new_agent_text_message(_EMPTY_OR_OVERFLOW_MESSAGE))
         except Exception:
@@ -117,11 +115,10 @@ def build_a2a_app(agent: Any, agent_card: AgentCard) -> Any:
         agent_executor=CustomAgentExecutor(agent),
         task_store=InMemoryTaskStore(),
     )
-    server = A2AStarletteApplication(
+    return A2AStarletteApplication(
         agent_card=agent_card,
         http_handler=request_handler,
-    )
-    return server.build()
+    ).build()
 
 
 class MessagesModel(BaseModel):
@@ -139,8 +136,8 @@ def build_chat_app(agent: Any) -> FastAPI:
     async def invoke_endpoint(body: MessagesModel) -> list[dict[str, Any]]:
         try:
             return await agent.invoke(messages=body.messages, meta=body.meta)
-        except ContextLengthExceededError as exc:
-            raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from exc
+        except ContextLengthExceededError as error:
+            raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from error
 
     @app.post("/stream")
     @app.post("/stream/")
@@ -157,8 +154,8 @@ def build_chat_app(agent: Any) -> FastAPI:
     async def invoke_with_suggestions(body: MessagesModel) -> dict[str, Any]:
         try:
             new_messages = await agent.invoke(messages=body.messages, meta=body.meta)
-        except ContextLengthExceededError as exc:
-            raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from exc
+        except ContextLengthExceededError as error:
+            raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from error
 
         suggestion_messages = [
             *body.messages,

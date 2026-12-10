@@ -26,6 +26,7 @@ services:
       - AGENT_URL=http://hello-goodbye-agent:11001/a2a/
 
       # Agent params
+      - MCP_CONFIG_FILE=.mcp.json
       - REMOTE_AGENT_URLS=[]
       - DEFAULT_ALLOWED_AGENTS=[]
 

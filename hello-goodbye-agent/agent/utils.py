@@ -4,7 +4,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -28,29 +28,25 @@ _FINISH_LENGTH = "length"
 # --- Chuẩn hóa dữ liệu & giải mã message LangChain ---
 
 
-def to_jsonable(obj: Any) -> Any:
-    """Chuyển đệ quy object chứa Pydantic `BaseModel` sang dữ liệu có thể `json.dumps`.
+def to_jsonable(value: Any) -> Any:
+    """Chuyển đệ quy dữ liệu chứa Pydantic `BaseModel` sang dạng có thể `json.dumps`.
 
     Các key nội bộ bắt đầu bằng `_` trong dict và các đối tượng callable (như callback
     stream theo request) bị loại bỏ để không rò ra log, trace hoặc payload trả về client.
     """
-    if isinstance(obj, BaseModel):
-        return obj.model_dump()
-    if isinstance(obj, dict):
+    if isinstance(value, BaseModel):
+        return value.model_dump()
+    if isinstance(value, dict):
         return {
-            key: to_jsonable(value)
-            for key, value in obj.items()
-            if not (isinstance(key, str) and key.startswith("_")) and not callable(value)
+            key: to_jsonable(item)
+            for key, item in value.items()
+            if not (isinstance(key, str) and key.startswith("_")) and not callable(item)
         }
-    if isinstance(obj, list):
-        return [to_jsonable(value) for value in obj if not callable(value)]
-    if isinstance(obj, tuple):
-        return tuple(to_jsonable(value) for value in obj if not callable(value))
-    if callable(obj):
-        return str(obj)
-    if isinstance(obj, (str, int, float, bool, type(None))):
-        return obj
-    return str(obj)
+    if isinstance(value, (list, tuple)):
+        return type(value)(to_jsonable(item) for item in value if not callable(item))
+    if isinstance(value, (str, int, float, bool, type(None))):
+        return value
+    return str(value)
 
 
 class FunctionCallFunction(BaseModel):
@@ -85,7 +81,7 @@ def extract_reasoning_text(content_blocks: Sequence[dict[str, Any]]) -> str:
         if reasoning:
             parts.append(str(reasoning))
             continue
-        for part in block.get("content") or []:
+        for part in block.get("content") or ():
             if isinstance(part, dict) and part.get("text"):
                 parts.append(str(part["text"]))
     return "".join(parts)
@@ -107,17 +103,19 @@ def extract_response_metadata(
     metadata = response.response_metadata or {}
     response_id = str(response.id or metadata.get("id") or "")
     response_model = str(metadata.get("model_name") or metadata.get("model") or "")
-
     usage = response.usage_metadata
     if not usage:
         return response_id, response_model, None
 
-    usage_tokens = (
-        usage.get("input_tokens") or 0,
-        usage.get("output_tokens") or 0,
-        usage.get("total_tokens") or 0,
+    return (
+        response_id,
+        response_model,
+        (
+            usage.get("input_tokens") or 0,
+            usage.get("output_tokens") or 0,
+            usage.get("total_tokens") or 0,
+        ),
     )
-    return response_id, response_model, usage_tokens
 
 
 def finish_reason_from_response(response: Any, has_tool_calls: bool) -> str:
@@ -126,13 +124,27 @@ def finish_reason_from_response(response: Any, has_tool_calls: bool) -> str:
         metadata = response.response_metadata
         if metadata.get("normalized_finish_reason") == _FINISH_LENGTH:
             return _FINISH_LENGTH
-        details = metadata.get("incomplete_details") or {}
+        incomplete_details = metadata.get("incomplete_details") or {}
         if (
             metadata.get("status") == "incomplete"
-            and details.get("reason") == _INCOMPLETE_MAX_OUTPUT
+            and incomplete_details.get("reason") == _INCOMPLETE_MAX_OUTPUT
         ):
             return _FINISH_LENGTH
     return _FINISH_TOOL_CALLS if has_tool_calls else _FINISH_STOP
+
+
+def _to_function_call(item: Mapping[str, Any], *, serialize_arguments: bool) -> FunctionCall:
+    """Chuyển một mục `tool_calls` hoặc `invalid_tool_calls` của LangChain sang `FunctionCall`."""
+    raw_arguments = item.get("args")
+    arguments = (
+        json.dumps(raw_arguments or {}, ensure_ascii=False)
+        if serialize_arguments
+        else str(raw_arguments or "")
+    )
+    return FunctionCall(
+        id=str(item.get("id") or ""),
+        function=FunctionCallFunction(name=str(item.get("name") or ""), arguments=arguments),
+    )
 
 
 async def process_responses_stream(
@@ -176,32 +188,28 @@ async def process_responses_stream(
 
         final_response = chunk if final_response is None else final_response + chunk
 
-    message_content = postprocess_func(message_content)
     _, _, tool_calls = responses_to_message(final_response, postprocess_func)
     finish_reason = finish_reason_from_response(final_response, bool(tool_calls))
     response_id, response_model, usage_tokens = extract_response_metadata(final_response)
     input_tokens, output_tokens, total_tokens = usage_tokens or (0, 0, 0)
 
-    ai_message: dict[str, Any] = {
-        "role": "assistant",
-        "content": message_content.strip(),
-        "tool_calls": tool_calls,
-    }
-    stream_meta: dict[str, Any] = {
-        "response_id": response_id,
-        "model": response_model,
-        "finish_reason": finish_reason,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
-    }
-
     return (
         reasoning_content,
-        ai_message,
+        {
+            "role": "assistant",
+            "content": postprocess_func(message_content).strip(),
+            "tool_calls": tool_calls,
+        },
         first_response_time,
         time.perf_counter(),
-        stream_meta,
+        {
+            "response_id": response_id,
+            "model": response_model,
+            "finish_reason": finish_reason,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": total_tokens,
+        },
     )
 
 
@@ -220,32 +228,18 @@ def responses_to_message(
     if response is None:
         return "", "", []
 
-    reasoning_content = extract_reasoning_text(response.content_blocks)
-    tool_calls: list[FunctionCall] = []
-
-    for item in response.tool_calls or []:
-        tool_calls.append(
-            FunctionCall(
-                id=str(item.get("id") or ""),
-                function=FunctionCallFunction(
-                    name=str(item.get("name") or ""),
-                    arguments=json.dumps(item.get("args") or {}, ensure_ascii=False),
-                ),
-            )
-        )
-    for item in response.invalid_tool_calls or []:
-        tool_calls.append(
-            FunctionCall(
-                id=str(item.get("id") or ""),
-                function=FunctionCallFunction(
-                    name=str(item.get("name") or ""),
-                    arguments=str(item.get("args") or ""),
-                ),
-            )
-        )
-
-    content = postprocess_func(response.text.strip())
-    return reasoning_content, content, tool_calls
+    tool_calls = [
+        *(_to_function_call(item, serialize_arguments=True) for item in response.tool_calls or ()),
+        *(
+            _to_function_call(item, serialize_arguments=False)
+            for item in response.invalid_tool_calls or ()
+        ),
+    ]
+    return (
+        extract_reasoning_text(response.content_blocks),
+        postprocess_func(response.text.strip()),
+        tool_calls,
+    )
 
 
 # --- Thuật ngữ & từ viết tắt tiếng Việt ---
@@ -266,34 +260,38 @@ def _normalize_text(text: str) -> str:
     """Chuẩn hóa văn bản tiếng Việt: chữ thường, đổi `đ` thành `d` và bỏ dấu."""
     lowered = text.lower().replace("đ", "d")
     return "".join(
-        char for char in unicodedata.normalize("NFD", lowered) if unicodedata.category(char) != "Mn"
+        character
+        for character in unicodedata.normalize("NFD", lowered)
+        if unicodedata.category(character) != "Mn"
     )
 
 
 def apply_terminology_hint(
     messages: list[dict[str, Any]],
     base_system_message: str,
-    abbr: dict[str, str],
+    abbreviations: Mapping[str, str],
 ) -> None:
     """Cập nhật gợi ý từ viết tắt vào system message ở đầu `messages`.
 
     Cần chạy lại trước mỗi lượt gọi LLM vì kết quả trả về từ tool hoặc remote agent có thể
     chứa thêm thuật ngữ mới chưa xuất hiện ở câu hỏi ban đầu.
     """
-    if not (messages and messages[0].get("role") == "system" and abbr):
+    if not (messages and messages[0].get("role") == "system" and abbreviations):
         return
-    all_text = " ".join(
-        msg.get("content") or "" for msg in messages if isinstance(msg.get("content"), str)
+    combined_text = " ".join(
+        message.get("content") or ""
+        for message in messages
+        if isinstance(message.get("content"), str)
     )
-    normalized_text = _normalize_text(all_text)
+    normalized_text = _normalize_text(combined_text)
     matched = {
-        key: value
-        for key, value in abbr.items()
+        key: definition
+        for key, definition in abbreviations.items()
         if re.search(r"\b" + re.escape(_normalize_text(key)) + r"\b", normalized_text)
     }
     hint = (
         "\nMột số từ viết tắt, thuật ngữ:\n"
-        + "\n".join(f"- {key}: {value}" for key, value in matched.items())
+        + "\n".join(f"- {key}: {definition}" for key, definition in matched.items())
         if matched
         else ""
     )
@@ -310,8 +308,8 @@ def extract_parent_span_context(meta: dict[str, Any]) -> Context | None:
     lời gọi HTTP thông thường vốn đã có ambient span từ FastAPI.
     """
     extracted = propagate.extract(meta.get("otel_context") or {})
-    parent_span_ctx = trace.get_current_span(extracted).get_span_context()
-    return extracted if parent_span_ctx.is_valid else None
+    parent_span_context = trace.get_current_span(extracted).get_span_context()
+    return extracted if parent_span_context.is_valid else None
 
 
 def extract_last_user_question(messages: Sequence[dict[str, Any]]) -> str:
@@ -358,11 +356,14 @@ def set_root_span_output(span: Any, new_messages: Sequence[dict[str, Any]]) -> N
     ghi đè câu trả lời chính.
     """
     if span.is_recording() and "gen_ai.output.messages" not in span.attributes:
-        final_answer = ""
-        for message in reversed(new_messages):
-            if message.get("role") == "assistant":
-                final_answer = message.get("content") or ""
-                break
+        final_answer = next(
+            (
+                message.get("content") or ""
+                for message in reversed(new_messages)
+                if message.get("role") == "assistant"
+            ),
+            "",
+        )
         span.set_attribute(
             "gen_ai.output.messages",
             json.dumps(
@@ -386,15 +387,14 @@ def _set_genai_request_params(
 ) -> None:
     """Gắn các tham số sampling khác `None`/rỗng theo prefix `gen_ai.request.*`."""
     span.set_attribute("gen_ai.request.temperature", temperature)
-    optional_params = (
+    for name, value in (
         ("top_p", top_p),
         ("top_k", top_k),
         ("min_p", min_p),
         ("presence_penalty", presence_penalty),
         ("frequency_penalty", frequency_penalty),
         ("repetition_penalty", repetition_penalty),
-    )
-    for name, value in optional_params:
+    ):
         if value is not None:
             span.set_attribute(f"gen_ai.request.{name}", value)
     if reasoning_effort:
@@ -421,8 +421,8 @@ def set_generation_request_attributes(
     api_base: str,
     options: RequestOptions,
     is_streaming: bool,
-    tool_defines: Sequence[dict[str, Any]],
-    messages: Sequence[dict[str, Any]],
+    tool_defines_json: str,
+    serialized_messages: Sequence[dict[str, Any]],
     user_question: str,
     meta: dict[str, Any],
 ) -> None:
@@ -443,11 +443,8 @@ def set_generation_request_attributes(
         reasoning_effort=options.reasoning_effort,
     )
     span.set_attribute("is_streaming", is_streaming)
-    span.set_attribute("gen_ai.tool.definitions", json.dumps(list(tool_defines), ensure_ascii=False))
-    span.set_attribute(
-        "gen_ai.input.messages",
-        json.dumps(to_jsonable(messages), ensure_ascii=False),
-    )
+    span.set_attribute("gen_ai.tool.definitions", tool_defines_json)
+    span.set_attribute("gen_ai.input.messages", json.dumps(serialized_messages, ensure_ascii=False))
     span.set_attribute("input.input_message", user_question)
     span.set_attribute("meta", json.dumps(to_jsonable(meta), ensure_ascii=False))
     set_request_attributes(span, meta)

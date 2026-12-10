@@ -18,7 +18,16 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 
 from .a2a_client import CustomA2AClient
-from .mcp_client import SSEMCPClient, STDIOMCPClient, StreamableHTTPMCPClient
+from .mcp_client import (
+    MCPServerSpec,
+    SSEMCPClient,
+    STDIOMCPClient,
+    StreamableHTTPMCPClient,
+    create_mcp_client,
+    load_mcp_servers_config,
+    log_disabled_mcp_server,
+    parse_mcp_servers_config,
+)
 from .model import (
     ContextLengthExceededError,
     RequestOptions,
@@ -74,12 +83,13 @@ class _PreparedTurn:
     """Ngữ cảnh đã chuẩn hóa và khởi tạo một lần cho toàn bộ vòng lặp của một request."""
 
     messages: list[dict[str, Any]]
+    base_system_message: str
     request_meta: dict[str, Any]
     options: RequestOptions
-    tool_defines: list[dict[str, Any]]
+    tool_defines_json: str
     structured_tools: dict[str, BaseTool]
     model: Any
-    span_ctx: Context | None
+    parent_span_context: Context | None
     root_span: Any
     user_question: str
 
@@ -120,8 +130,8 @@ class Agent:
     """Điều phối hội thoại LLM kết hợp công cụ Python cục bộ, MCP server và remote agent A2A.
 
     Agent hỗ trợ hai chế độ gọi (`invoke` trả JSON danh sách message mới và `stream_invoke`
-    phát SSE theo thời gian thực), đồng thời có thể xuất thành dịch vụ HTTP chat hoặc remote
-    agent tuân thủ giao thức A2A.
+    phát SSE theo thời gian thực), nạp MCP server từ file `.mcp.json` (hoặc tham số danh sách
+    trực tiếp), và có thể xuất thành dịch vụ HTTP chat hoặc remote agent chuẩn A2A.
 
     Attributes:
         openai_client: Client async tương thích OpenAI dùng làm lớp vận chuyển gọi LLM.
@@ -133,6 +143,8 @@ class Agent:
         tools: Bảng ánh xạ `tool_name -> Tool` đã đăng ký từ hàm cục bộ, MCP và A2A.
         postprocess_func: Hàm hậu xử lý văn bản trả lời trước khi lưu và phát ra ngoài.
         verify_prompt: Prompt mẫu dùng kiểm tra lại câu trả lời ở chế độ không stream.
+        mcp_config_file: Đường dẫn file cấu hình `.mcp.json` chuẩn `{"mcpServers": {...}}`.
+        mcp_servers_config: Dictionary cấu hình MCP chuẩn `{"mcpServers": {...}}` truyền trực tiếp.
         stdio_mcp_server_commands: Danh sách cấu hình khởi chạy STDIO MCP server.
         sse_mcp_server_urls: Danh sách URL SSE MCP server.
         streamable_http_mcp_server_urls: Danh sách URL Streamable HTTP MCP server.
@@ -158,6 +170,8 @@ class Agent:
         tools: Mapping[str, Any] | Sequence[Any] | None = None,
         postprocess_func: Callable[[str], str] = lambda text: text,
         verify_prompt: str = "",
+        mcp_config_file: str | None = None,
+        mcp_servers_config: Mapping[str, Any] | None = None,
         stdio_mcp_server_commands: Sequence[list[Any]] | None = None,
         sse_mcp_server_urls: Sequence[str] | None = None,
         streamable_http_mcp_server_urls: Sequence[str] | None = None,
@@ -180,6 +194,8 @@ class Agent:
         self.tools = _register_initial_tools(tools)
         self.postprocess_func = postprocess_func
         self.verify_prompt = verify_prompt
+        self.mcp_config_file = mcp_config_file
+        self.mcp_servers_config = mcp_servers_config
         self.stdio_mcp_server_commands = list(stdio_mcp_server_commands or ())
         self.sse_mcp_server_urls = list(sse_mcp_server_urls or ())
         self.streamable_http_mcp_server_urls = list(streamable_http_mcp_server_urls or ())
@@ -199,33 +215,46 @@ class Agent:
         Raises:
             KeyError: Khi phát hiện tên tool trùng lặp giữa các nguồn đăng ký.
         """
-        self = cls(*args, **kwargs)
-        self.abbr = load_terminology(self.terminology_file)
+        instance = cls(*args, **kwargs)
+        instance.abbr = load_terminology(instance.terminology_file)
 
-        for command in self.stdio_mcp_server_commands:
-            await self._register_mcp_client(STDIOMCPClient.create, "stdio", command, *command)
-        for url in self.sse_mcp_server_urls:
-            await self._register_mcp_client(SSEMCPClient.create, "SSE", url, url)
-        for url in self.streamable_http_mcp_server_urls:
-            await self._register_mcp_client(
+        configured_specs: list[MCPServerSpec] = []
+        if instance.mcp_config_file:
+            configured_specs.extend(load_mcp_servers_config(instance.mcp_config_file))
+        if instance.mcp_servers_config is not None:
+            configured_specs.extend(parse_mcp_servers_config(instance.mcp_servers_config))
+
+        for spec in configured_specs:
+            if spec.disabled:
+                log_disabled_mcp_server(spec.name)
+                continue
+            await instance._register_mcp_client(create_mcp_client, spec.transport, spec.name, spec)
+
+        for command in instance.stdio_mcp_server_commands:
+            await instance._register_mcp_client(STDIOMCPClient.create, "stdio", command, *command)
+        for url in instance.sse_mcp_server_urls:
+            await instance._register_mcp_client(SSEMCPClient.create, "SSE", url, url)
+        for url in instance.streamable_http_mcp_server_urls:
+            await instance._register_mcp_client(
                 StreamableHTTPMCPClient.create, "Streamable HTTP", url, url
             )
 
         try:
-            self.a2a_client = await CustomA2AClient.create(
-                a2a_server_urls=self.remote_agent_urls
+            instance.a2a_client = await CustomA2AClient.create(
+                a2a_server_urls=instance.remote_agent_urls
             )
-            conflict = set(self.tools) & set(self.a2a_client.tools)
+            conflict = set(instance.tools) & set(instance.a2a_client.tools)
             if conflict:
                 raise KeyError(f"❌ Tool trùng lặp: {', '.join(conflict)}")
-            self.tools.update(self.a2a_client.tools)
+            instance.tools.update(instance.a2a_client.tools)
         except Exception:
             logging.error(
-                f"❌ Thêm remote agent thất bại: {self.remote_agent_urls}\n{traceback.format_exc()}"
+                f"❌ Thêm remote agent thất bại: {instance.remote_agent_urls}\n"
+                f"{traceback.format_exc()}"
             )
             raise
 
-        return self
+        return instance
 
     async def _register_mcp_client(
         self,
@@ -284,8 +313,8 @@ class Agent:
     ) -> _PreparedTurn:
         """Sao chép input, chuẩn hóa tham số request, dựng model LangChain và ngữ cảnh OTel.
 
-        `structured_tools` được dựng đúng một lần cho toàn bộ request để dùng chung giữa bước
-        `bind_tools` và mọi lượt thực thi tool.
+        `base_system_message`, `tool_defines_json` và `structured_tools` được tính đúng một lần
+        cho toàn bộ request để tránh gọi trùng MLflow/serialize lặp lại qua nhiều vòng tool call.
         """
         turn_messages = [dict(message) for message in messages]
         request_meta = dict(meta) if meta else {}
@@ -299,7 +328,10 @@ class Agent:
             request_meta["_on_chunk"] = on_chunk
 
         filtered_tools = self.get_filtered_tools(options.effective_allowed_agents)
-        tool_defines = [item.tool_define for item in filtered_tools.values()]
+        tool_defines_json = json.dumps(
+            to_jsonable([item.tool_define for item in filtered_tools.values()]),
+            ensure_ascii=False,
+        )
         structured_tools = {
             name: item.to_structured_tool(meta=request_meta)
             for name, item in filtered_tools.items()
@@ -311,35 +343,26 @@ class Agent:
             structured_tools=list(structured_tools.values()),
         )
 
-        system_message = self.get_system_message(request_meta)
-        if system_message:
-            turn_messages.insert(0, {"role": "system", "content": system_message})
+        base_system_message = self.get_system_message(request_meta)
+        if base_system_message:
+            turn_messages.insert(0, {"role": "system", "content": base_system_message})
 
-        span_ctx = extract_parent_span_context(request_meta)
         user_question = extract_last_user_question(turn_messages)
         root_span = trace.get_current_span()
         set_root_span_input(root_span, user_question, request_meta)
 
         return _PreparedTurn(
             messages=turn_messages,
+            base_system_message=base_system_message,
             request_meta=request_meta,
             options=options,
-            tool_defines=tool_defines,
+            tool_defines_json=tool_defines_json,
             structured_tools=structured_tools,
             model=model,
-            span_ctx=span_ctx,
+            parent_span_context=extract_parent_span_context(request_meta),
             root_span=root_span,
             user_question=user_question,
         )
-
-    def _refresh_terminology(self, turn: _PreparedTurn) -> None:
-        """Bổ sung gợi ý từ viết tắt vào system message nếu bảng thuật ngữ có dữ liệu."""
-        if turn.messages and turn.messages[0].get("role") == "system" and self.abbr:
-            apply_terminology_hint(
-                turn.messages,
-                self.get_system_message(turn.request_meta),
-                self.abbr,
-            )
 
     def _step_verify_answer(
         self,
@@ -395,7 +418,7 @@ class Agent:
 
             if step_logs is not None:
                 step_logs.append(
-                    f'Gọi tool "{result.name}" với tham số {result.args_str}: '
+                    f'Gọi tool "{result.name}" với tham số {result.formatted_arguments}: '
                     f"{result.elapsed_seconds:.4f}s"
                 )
 
@@ -434,31 +457,33 @@ class Agent:
         turn = self._prepare_turn(messages, meta)
         llm_answer = ""
         new_messages: list[dict[str, Any]] = []
-        start_time = time.perf_counter()
+        started_at = time.perf_counter()
         step_logs: list[str] = []
 
         while True:
-            step_start = time.perf_counter()
-            self._refresh_terminology(turn)
+            step_started_at = time.perf_counter()
+            apply_terminology_hint(turn.messages, turn.base_system_message, self.abbr)
+            serialized_messages = to_jsonable(turn.messages)
 
-            with _tracer.start_as_current_span("generate-response", context=turn.span_ctx) as span:
+            with _tracer.start_as_current_span(
+                "generate-response", context=turn.parent_span_context
+            ) as span:
                 set_generation_request_attributes(
                     span,
                     model_name=self.model_name,
                     api_base=str(self.openai_client.base_url),
                     options=turn.options,
                     is_streaming=self.stream,
-                    tool_defines=turn.tool_defines,
-                    messages=turn.messages,
+                    tool_defines_json=turn.tool_defines_json,
+                    serialized_messages=serialized_messages,
                     user_question=turn.user_question,
                     meta=turn.request_meta,
                 )
 
-                t0 = time.perf_counter()
+                request_started_at = time.perf_counter()
                 if self.stream:
-                    t0_wall = time.time()
+                    request_started_wall = time.time()
                     try:
-                        stream = turn.model.astream(to_jsonable(turn.messages))
                         (
                             reasoning_content,
                             message,
@@ -466,19 +491,19 @@ class Agent:
                             end_response_time,
                             stream_meta,
                         ) = await process_responses_stream(
-                            stream,
+                            turn.model.astream(serialized_messages),
                             postprocess_func=self.postprocess_func,
                             print_output=False,
                         )
-                    except APIStatusError as exc:
-                        if is_context_length_error(exc):
-                            raise ContextLengthExceededError() from exc
+                    except APIStatusError as error:
+                        if is_context_length_error(error):
+                            raise ContextLengthExceededError() from error
                         raise
 
                     tool_calls = message["tool_calls"]
                     finish_reason = stream_meta["finish_reason"]
                     first_token_wall = (
-                        t0_wall + (first_response_time - t0)
+                        request_started_wall + (first_response_time - request_started_at)
                         if first_response_time is not None
                         else None
                     )
@@ -498,10 +523,10 @@ class Agent:
                     )
                 else:
                     try:
-                        response = await turn.model.ainvoke(to_jsonable(turn.messages))
-                    except APIStatusError as exc:
-                        if is_context_length_error(exc):
-                            raise ContextLengthExceededError() from exc
+                        response = await turn.model.ainvoke(serialized_messages)
+                    except APIStatusError as error:
+                        if is_context_length_error(error):
+                            raise ContextLengthExceededError() from error
                         raise
 
                     first_response_time = end_response_time = time.perf_counter()
@@ -531,17 +556,20 @@ class Agent:
             turn.messages.append(_format_assistant_for_history(message, reasoning_content))
             new_messages.append(message)
 
-            ttft = first_response_time if first_response_time is not None else end_response_time
-            step_logs.append(f"Phản hồi từ LLM: {time.perf_counter() - step_start:.4f}s")
-            llm_logger.debug(
-                f"\n\tBắt đầu phản hồi: {ttft - t0:.4f}s"
-                f"\n\tTổng thời gian: {end_response_time - t0:.4f}s"
-                f"\n\tTemperature: {turn.options.temperature}"
-                f"\n\tReasoning effort: {turn.options.reasoning_effort}"
-                f"\n\tMetadata: {turn.request_meta}"
-                f"\n\tTools: {json.dumps(to_jsonable(turn.tool_defines), ensure_ascii=False)}"
-                f"\n\tMessages: {json.dumps(to_jsonable(turn.messages), ensure_ascii=False)}"
+            first_token_at = (
+                first_response_time if first_response_time is not None else end_response_time
             )
+            step_logs.append(f"Phản hồi từ LLM: {time.perf_counter() - step_started_at:.4f}s")
+            if llm_logger.isEnabledFor(logging.DEBUG):
+                llm_logger.debug(
+                    f"\n\tBắt đầu phản hồi: {first_token_at - request_started_at:.4f}s"
+                    f"\n\tTổng thời gian: {end_response_time - request_started_at:.4f}s"
+                    f"\n\tTemperature: {turn.options.temperature}"
+                    f"\n\tReasoning effort: {turn.options.reasoning_effort}"
+                    f"\n\tMetadata: {turn.request_meta}"
+                    f"\n\tTools: {turn.tool_defines_json}"
+                    f"\n\tMessages: {json.dumps(to_jsonable(turn.messages), ensure_ascii=False)}"
+                )
 
             if not tool_calls:
                 if self.stream or not self.verify_prompt:
@@ -555,7 +583,7 @@ class Agent:
                 tool_calls,
                 turn.structured_tools,
                 turn.request_meta,
-                turn.span_ctx,
+                turn.parent_span_context,
                 _tracer,
             )
             _, should_stop = self._apply_tool_results(
@@ -564,10 +592,10 @@ class Agent:
             if should_stop:
                 break
 
-        total_time = time.perf_counter() - start_time
         steps_detail = "\n\t".join(step_logs)
         llm_logger.info(
-            f"Câu hỏi: {turn.user_question} | Tổng thời gian: {total_time:.4f}s\n\t{steps_detail}"
+            f"Câu hỏi: {turn.user_question} | "
+            f"Tổng thời gian: {time.perf_counter() - started_at:.4f}s\n\t{steps_detail}"
         )
         set_root_span_output(turn.root_span, new_messages)
         return to_jsonable(new_messages)
@@ -583,19 +611,22 @@ class Agent:
         new_messages: list[dict[str, Any]] = []
 
         while True:
-            self._refresh_terminology(turn)
+            apply_terminology_hint(turn.messages, turn.base_system_message, self.abbr)
+            serialized_messages = to_jsonable(turn.messages)
             reasoning_content = ""
             message_content = ""
 
-            with _tracer.start_as_current_span("generate-response", context=turn.span_ctx) as span:
+            with _tracer.start_as_current_span(
+                "generate-response", context=turn.parent_span_context
+            ) as span:
                 set_generation_request_attributes(
                     span,
                     model_name=self.model_name,
                     api_base=str(self.openai_client.base_url),
                     options=turn.options,
                     is_streaming=True,
-                    tool_defines=turn.tool_defines,
-                    messages=turn.messages,
+                    tool_defines_json=turn.tool_defines_json,
+                    serialized_messages=serialized_messages,
                     user_question=turn.user_question,
                     meta=turn.request_meta,
                 )
@@ -604,7 +635,7 @@ class Agent:
                 final_response: AIMessageChunk | None = None
 
                 try:
-                    async for chunk in turn.model.astream(to_jsonable(turn.messages)):
+                    async for chunk in turn.model.astream(serialized_messages):
                         text_delta = chunk.text
                         reasoning_delta = extract_reasoning_text(chunk.content_blocks)
                         if (
@@ -621,8 +652,8 @@ class Agent:
                             reasoning_content += reasoning_delta
                             yield _format_sse({"type": "reasoning", "content": reasoning_delta})
                         final_response = chunk if final_response is None else final_response + chunk
-                except APIStatusError as exc:
-                    if is_context_length_error(exc):
+                except APIStatusError as error:
+                    if is_context_length_error(error):
                         span.set_status(
                             trace.Status(trace.StatusCode.ERROR, "Context length exceeded")
                         )
@@ -664,7 +695,9 @@ class Agent:
             yield _format_sse(
                 {
                     "type": "tool_start",
-                    "tools": [normalize_tool_name(tc.function.name) for tc in tool_calls],
+                    "tools": [
+                        normalize_tool_name(tool_call.function.name) for tool_call in tool_calls
+                    ],
                 }
             )
 
@@ -673,7 +706,7 @@ class Agent:
                     tool_calls,
                     turn.structured_tools,
                     turn.request_meta,
-                    turn.span_ctx,
+                    turn.parent_span_context,
                     _tracer,
                 )
             )

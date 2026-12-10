@@ -31,26 +31,25 @@ def unpack_tool_output(raw_output: Any) -> tuple[str, Any]:
     Các đầu ra khác được giữ nguyên dạng chuỗi `str(raw_output)` với `artifact = None`.
     """
     content = str(raw_output)
-    additional_data = None
     try:
         parsed = json.loads(content)
     except (json.JSONDecodeError, TypeError, ValueError):
-        return content, additional_data
+        return content, None
 
     if isinstance(parsed, dict):
         keys = set(parsed.keys())
         if keys == {"result", "additional_data"}:
             result_content = parsed["result"]
-            content = (
+            formatted_content = (
                 result_content
                 if isinstance(result_content, str)
                 else json.dumps(result_content, ensure_ascii=False, indent=2)
             )
-            additional_data = parsed["additional_data"]
-        elif keys == {"result"}:
-            content = json.dumps(parsed["result"], ensure_ascii=False, indent=2)
+            return formatted_content, parsed["additional_data"]
+        if keys == {"result"}:
+            return json.dumps(parsed["result"], ensure_ascii=False, indent=2), None
 
-    return content, additional_data
+    return content, None
 
 
 class Tool:
@@ -78,9 +77,9 @@ class Tool:
         self._structured_tool: BaseTool | None = None
 
     @classmethod
-    def from_function(cls, item: BaseTool | Callable[..., Any]) -> "Tool":
+    def from_function(cls, tool_source: BaseTool | Callable[..., Any]) -> "Tool":
         """Tạo `Tool` từ đối tượng `BaseTool` (decorator `@tool`) hoặc hàm Python thường."""
-        base_tool = item if isinstance(item, BaseTool) else tool(item)
+        base_tool = tool_source if isinstance(tool_source, BaseTool) else tool(tool_source)
         function_schema = convert_to_openai_tool(base_tool)["function"]
         instance = cls(
             tool_name=base_tool.name,
@@ -127,7 +126,7 @@ class ToolExecutionResult:
     tool_call_id: str
     name: str
     args: dict[str, Any] | None
-    args_str: str
+    formatted_arguments: str
     content: str
     additional_data: Any
     elapsed_seconds: float
@@ -142,11 +141,11 @@ async def _invoke_structured_tool(
     structured_tool: BaseTool,
     tool_call_id: str,
     name: str,
-    args: dict[str, Any],
+    arguments: dict[str, Any],
 ) -> tuple[str, Any]:
     """Gọi `BaseTool.ainvoke` với payload `ToolCall` chuẩn để nhận `(content, artifact)`."""
     tool_message = await structured_tool.ainvoke(
-        {"name": name, "args": args, "id": tool_call_id, "type": "tool_call"}
+        {"name": name, "args": arguments, "id": tool_call_id, "type": "tool_call"}
     )
     return str(tool_message.content), tool_message.artifact
 
@@ -155,7 +154,7 @@ async def execute_tool_call(
     tool_call: FunctionCall,
     structured_tools: Mapping[str, BaseTool],
     meta: dict[str, Any],
-    span_ctx: Context | None,
+    parent_span_context: Context | None,
     tracer: trace.Tracer,
 ) -> ToolExecutionResult:
     """Kiểm tra tham số JSON object, ghi nhận span OTel và thực thi một tool call.
@@ -166,43 +165,45 @@ async def execute_tool_call(
     started_at = time.perf_counter()
     name = normalize_tool_name(tool_call.function.name)
     raw_arguments = tool_call.function.arguments
-    args: dict[str, Any] | None = None
+    arguments: dict[str, Any] | None = None
     additional_data: Any = None
 
     try:
-        parsed_args = json.loads(raw_arguments)
+        parsed_arguments = json.loads(raw_arguments)
     except (json.JSONDecodeError, TypeError, ValueError):
         content = f"Argument không hợp lệ: {raw_arguments}"
     else:
-        if not isinstance(parsed_args, dict):
+        if not isinstance(parsed_arguments, dict):
             content = f"Argument không hợp lệ: {raw_arguments}"
         elif name not in structured_tools:
-            args = parsed_args
+            arguments = parsed_arguments
             content = f"Tool {name} không tồn tại"
         else:
-            args = parsed_args
+            arguments = parsed_arguments
             structured_tool = structured_tools[name]
             if name == "call_agent":
                 try:
                     content, additional_data = await _invoke_structured_tool(
-                        structured_tool, tool_call.id, name, args
+                        structured_tool, tool_call.id, name, arguments
                     )
                 except Exception:
                     content = _TOOL_ERROR_MESSAGE
             else:
-                # Truyền explicit `context=span_ctx` để span tool là sibling của
+                # Truyền explicit `context=parent_span_context` để span tool là sibling của
                 # `generate-response` trong luồng A2A (khi current context rỗng).
-                with tracer.start_as_current_span(f"call-tool {name}", context=span_ctx) as span:
+                with tracer.start_as_current_span(
+                    f"call-tool {name}", context=parent_span_context
+                ) as span:
                     span.set_attribute("gen_ai.operation.name", "execute_tool")
                     span.set_attribute("gen_ai.tool.name", name)
                     span.set_attribute(
                         "gen_ai.tool.call.arguments",
-                        json.dumps(args, ensure_ascii=False),
+                        json.dumps(arguments, ensure_ascii=False),
                     )
                     set_request_attributes(span, meta)
                     try:
                         content, additional_data = await _invoke_structured_tool(
-                            structured_tool, tool_call.id, name, args
+                            structured_tool, tool_call.id, name, arguments
                         )
                     except Exception:
                         content = _TOOL_ERROR_MESSAGE
@@ -213,12 +214,14 @@ async def execute_tool_call(
                     else:
                         span.set_attribute("gen_ai.tool.call.result", content)
 
-    args_str = json.dumps(args, ensure_ascii=False) if args is not None else raw_arguments
+    formatted_arguments = (
+        json.dumps(arguments, ensure_ascii=False) if arguments is not None else raw_arguments
+    )
     return ToolExecutionResult(
         tool_call_id=tool_call.id,
         name=name,
-        args=args,
-        args_str=args_str,
+        args=arguments,
+        formatted_arguments=formatted_arguments,
         content=content,
         additional_data=additional_data,
         elapsed_seconds=time.perf_counter() - started_at,
@@ -229,14 +232,14 @@ async def execute_tool_calls(
     tool_calls: Sequence[FunctionCall],
     structured_tools: Mapping[str, BaseTool],
     meta: dict[str, Any],
-    span_ctx: Context | None,
+    parent_span_context: Context | None,
     tracer: trace.Tracer,
 ) -> list[ToolExecutionResult]:
     """Chạy song song các tool call độc lập trong cùng một lượt LLM và giữ nguyên thứ tự gốc."""
     return list(
         await asyncio.gather(
             *(
-                execute_tool_call(tool_call, structured_tools, meta, span_ctx, tracer)
+                execute_tool_call(tool_call, structured_tools, meta, parent_span_context, tracer)
                 for tool_call in tool_calls
             )
         )
@@ -273,6 +276,4 @@ def extract_final_agent_forward(
         return None
 
     prefix = build_announcement_prefix(result.additional_data)
-    if prefix:
-        return result.content.removeprefix(prefix)
-    return result.content
+    return result.content.removeprefix(prefix) if prefix else result.content

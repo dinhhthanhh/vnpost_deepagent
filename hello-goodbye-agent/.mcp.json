@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "hello-goodbye": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_server"]
+    }
+  }
+}
