@@ -2,7 +2,9 @@
 
 > **Mục đích tài liệu:** Giải trình rõ ràng từng thay đổi (xóa gì, thêm gì, sửa gì, căn cứ mục nào trên tài liệu chính thức `https://docs.langchain.com/`, hạn chế của code cũ, lợi ích của code mới, và mức độ ảnh hưởng đến đầu ra hệ thống) để phục vụ review code và báo cáo kỹ thuật.
 >
-> **Nguyên tắc thực hiện:** Sửa trực tiếp từ mã nguồn gốc `agent.template` (commit baseline `d8e18f2` trên nhánh `main` của `vnpost_deepagent`). Chỉ sửa đúng phần tích hợp LangChain/LangGraph; giữ nguyên 100% vỏ giao tiếp API (`/chat`, `/chat/stream`, `/a2a`, `/healthz`, `/terminology`), MCP Server, A2A, MLflow, OpenTelemetry và tên hàm/biến cũ ở các phần không thay đổi bản chất.
+> **Nguyên tắc thực hiện:** Sửa trực tiếp từ mã nguồn gốc `agent.template` (commit baseline `d8e18f2` trên nhánh `main` của `vnpost_deepagent`). Giữ nguyên 100% vỏ giao tiếp API (`/chat`, `/chat/stream`, `/a2a`, `/healthz`, `/terminology`), MCP Client/Server, A2A Client, MLflow, OpenTelemetry và toàn bộ bộ `tests/` hiện có.
+>
+> **Trạng thái mã nguồn hiện tại:** Sau hai hạng mục tích hợp model và công cụ bên dưới (số dòng trong hai mục đó phản ánh từng bước chuyển đổi ban đầu), tầng `hello-goodbye-agent/agent/` đã được tổ chức lại gọn về **7 file module** (chỉ thêm `model.py` và `servers.py`), chuẩn hóa comment/docstring thuần nghiệp vụ, sửa các lỗi tiềm ẩn và khóa `openai>=1.99.9,<2.30.0` trong `uv.lock`. Xem chi tiết cấu trúc, vị trí dòng hiện tại và kết quả kiểm thử Docker ở mục **Tái cấu trúc kiến trúc module & khóa phiên bản phụ thuộc** cuối tài liệu.
 
 ---
 
@@ -419,3 +421,317 @@ response = await model.ainvoke(to_jsonable(messages))
    - **Đáp:** Bài 1 là **bước chuyển đổi nền móng an toàn (Zero Breaking Change)** — giúp tách sạch lớp gọi LLM sang chuẩn LangChain trước mà không ảnh hưởng người dùng. Nhờ lớp `model` chuẩn này, sang **Bài 2–5** ta mới cắm được các năng lực giải quyết trực tiếp nỗi đau vận hành hiện tại: tách `additional_data` chuẩn bằng `StructuredTool`, **chống lỗi tràn ngữ cảnh HTTP 413** bằng `SummarizationMiddleware`, **lọc PII** (email/SĐT/CCCD) trước khi gửi LLM, **xóa ~915 dòng vòng lặp `while True` bị nhân đôi** bằng LangGraph, và thêm chốt **phê duyệt con người (`interrupt`)** cho các thao tác nghiệp vụ nhạy cảm.
 4. **Hỏi: Triển khai có rủi ro làm gián đoạn dịch vụ hiện tại không? Rollback thế nào?**
    - **Đáp:** Không gián đoạn. Bản tích hợp chạy trên container riêng (`vnpost-deepagent`, cổng `11003`) song song với bản gốc (`host-agent`, cổng `11002`), và mỗi bước tích hợp được tách thành 1 commit độc lập trên GitHub để dễ đối chiếu diff và `git revert` tức thời khi cần.
+
+
+---
+
+## BÀI 2: CHUẨN HÓA TẦNG CÔNG CỤ SANG LANGCHAIN (`@tool`, `StructuredTool` & `content_and_artifact`)
+
+### 1. Tóm tắt nhanh cho buổi báo cáo (30 giây)
+- **Thay đổi cốt lõi:** Chuẩn hóa tầng định nghĩa & thực thi công cụ theo tài liệu [`langchain/tools`](https://docs.langchain.com/oss/python/langchain/tools):
+  1. Bọc các công cụ MCP (`MCPClient`) và A2A (`CustomA2AClient`) sang **`StructuredTool(..., response_format="content_and_artifact")`** để tự động tách kết quả thành **`ToolMessage.content`** (gửi cho LLM) và **`ToolMessage.artifact`** (chứa `additional_data` gửi cho giao diện UI / A2A).
+  2. Hoàn thiện tính năng `Agent(..., tools=[...])` (vốn đang bị bỏ dở `# TODO` ở bản gốc) để nhận trực tiếp các hàm Python gắn **`@tool`** của LangChain.
+  3. Đưa danh sách `BaseTool` chuẩn LangChain trực tiếp vào `model.bind_tools(...)` và thực thi qua `.ainvoke(...)` trả về `ToolMessage`.
+- **Quy mô thay đổi:** Chỉ **2 file** (`agent/tool.py`, `agent/agent.py`), tổng **+119 / -148 dòng** (**giảm ròng thêm 29 dòng**, xóa bỏ hoàn toàn 2 khối `json.loads` bóc tách `additional_data` bị lặp lại trong `invoke()` và `stream_invoke()`). Không phải sửa 1 dòng nào ở `mcp_client.py`, `a2a_client.py`, `mcp_server/` hay `tests/`.
+- **Ảnh hưởng tới hệ thống đang chạy:** **Không phá vỡ (0 Breaking Change)** — giữ nguyên 100% API `/chat`, `/chat/stream`, `/a2a`, cấu trúc `additional_data` trả về cho Frontend và hệ thống trace OpenTelemetry.
+
+```mermaid
+flowchart LR
+    subgraph Old2["TRƯỚC (Bài 1 / agent.template)"]
+        direction TB
+        OT1["Tool tự viết (dict thô, TODO bỏ dở)"] --> OT2["filtered_tools[name](args, meta)"]
+        OT2 --> OT3["Chuỗi JSON gộp cả result + additional_data"]
+        OT3 --> OT4["Lặp 2 lần json.loads() ở invoke & stream_invoke để tách tay"]
+    end
+
+    subgraph New2["SAU (Bài 2 — LangChain Tools)"]
+        direction TB
+        NT1["MCP/A2A Tool + hàm @tool Python"] --> NT2["StructuredTool (response_format='content_and_artifact')"]
+        NT2 --> NT3["structured_tool.ainvoke(tool_call)"]
+        NT3 --> NT4["ToolMessage (.content cho LLM | .artifact cho UI)"]
+    end
+```
+
+---
+
+### 2. Đầu ra có thay đổi không? Thay đổi như thế nào?
+
+#### a) Đầu ra bên ngoài (Client / Frontend / Remote Agent / MCP): **KHÔNG THAY ĐỔI**
+- **`POST /chat/` & `POST /chat/with_suggestions`:** Danh sách `new_messages` trả về vẫn giữ đúng cấu trúc `{"role": "tool", "tool_call_id": ..., "content": ..., "additional_data": [...]}` (khi tool có `additional_data`) và lịch sử gửi lên LLM ở vòng sau vẫn chỉ chứa `content` (không lộ `additional_data` làm tốn token).
+- **`POST /chat/stream`:** Các sự kiện SSE `tool_start`, `tool_result`, `token` (kể cả stream xuyên tầng từ Remote Agent qua `_on_chunk`) và `done` giữ nguyên 100%.
+- **Các lời gọi trực tiếp `client.tools["greet"]({"name": "Alice"})` (như trong `tests/test_mcp.py`):** Giữ nguyên 100% nhờ bảo toàn `Tool.__call__`.
+
+#### b) Đầu ra nội bộ ở tầng thực thi Tool: **ĐƯỢC CHUẨN HÓA SANG `ToolMessage`**
+- **Trước đây:** Gọi `await filtered_tools[name](args, meta=...)` trả về `str` thô (trộn cả `result` lẫn `additional_data` trong một chuỗi JSON), sau đó `invoke()` và `stream_invoke()` phải tự `json.loads()` lại để bóc tách thủ công.
+- **Sau Bài 2:** Gọi `await structured_tools[name].ainvoke({"name": name, "args": args, "id": tool_call.id, "type": "tool_call"})` trả về trực tiếp đối tượng **`ToolMessage`** chuẩn của LangChain với 2 trường tách bạch:
+  - `tool_result.content`: phần văn bản kết quả dành cho LLM.
+  - `tool_result.artifact`: phần `additional_data` dành riêng cho UI / A2A.
+- **Một điểm cải thiện nhỏ trên OpenTelemetry trace:** Thuộc tính `gen_ai.tool.call.result` trên span `call-tool <name>` nay ghi `str(tool_result.content)` (kết quả sạch mà LLM thực sự nhận) thay vì chuỗi JSON thô gộp cả cục HTML/base64 của `additional_data`, giúp trace trên Langfuse gọn, dễ đọc và vẫn khớp 100% với bộ test `test_stream_invoke_otel.py`.
+
+---
+
+### 3. Giải trình chi tiết từng File: Tại sao XÓA — Tại sao THÊM — Thuộc mục nào trên Docs LangChain
+
+#### File 1: [agent/tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py) (`+69 / -74 dòng` — giảm ròng 5 dòng)
+
+| Hạng mục | Thay đổi cụ thể | Căn cứ Docs LangChain & Lý do kỹ thuật |
+| :--- | :--- | :--- |
+| **Giữ nguyên `Tool.__init__` & `Tool.__call__`** ([dòng 52–61, 96–98](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L52-L61)) | Giữ nguyên 3 thuộc tính `tool_name`, `tool_define`, `call_tool_function` và `__call__` (xóa phần docstring ví dụ bị copy-paste lặp đôi ở bản gốc). | Đảm bảo **không phải sửa bất kỳ dòng nào** trong `mcp_client.py`, `a2a_client.py`, `tests/agent_fakes.py` và `tests/test_mcp.py`. |
+| **Thêm `unpack_tool_output()`** ([dòng 11–37](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L11-L37)) | Gom logic mở bọc `{"result": [...]}` và `{"result": ..., "additional_data": [...]}` về đúng 1 hàm duy nhất trả về tuple `(content, additional_data)`. | Khớp 1-1 với hợp đồng trả về tuple 2 phần tử `(content, artifact)` của `response_format="content_and_artifact"` trong [`langchain/tools`](https://docs.langchain.com/oss/python/langchain/tools). |
+| **Thêm `Tool.from_function()`** ([dòng 63–74](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L63-L74)) | Nhận một `BaseTool` (hàm gắn `@tool`) hoặc hàm Python thường, tự động trích xuất JSON Schema qua `convert_to_openai_tool` để điền `tool_define`. | Mục [`langchain/tools#create-tools`](https://docs.langchain.com/oss/python/langchain/tools). Giúp lập trình viên viết tool nghiệp vụ mới chỉ bằng `@tool` ngắn gọn thay vì phải tự gõ hàng chục dòng JSON Schema thủ công. |
+| **Thêm `Tool.to_structured_tool()`** ([dòng 76–94](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L76-L94)) | Chuyển `Tool` (MCP / A2A) thành `StructuredTool.from_function(..., args_schema=..., response_format="content_and_artifact")`. | Mục [`langchain/tools`](https://docs.langchain.com/oss/python/langchain/tools) (`StructuredTool` & `content_and_artifact`). Chuyển toàn bộ tool MCP, A2A và `@tool` về cùng một kiểu `BaseTool` chuẩn để truyền vào `model.bind_tools()`, Middleware (Bài 3) và LangGraph (Bài 4). |
+
+---
+
+#### File 2: [agent/agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py) (`+50 / -74 dòng` — giảm ròng 24 dòng)
+
+| Vị trí trong `agent.py` | Thay đổi cụ thể | Căn cứ Docs LangChain & Lý do |
+| :--- | :--- | :--- |
+| **`Agent.__init__` & `Agent.create`** ([dòng 345–350](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L345-L350) & [dòng 394](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L394)) | Thay dòng comment `# self.tools = tools # TODO...` bằng vòng đăng ký `tools` qua `Tool.from_function(...)` (kèm kiểm tra trùng tên) và bỏ dòng `self.tools = {}` ghi đè trong `Agent.create()`. | Hoàn thiện tính năng truyền trực tiếp `@tool` vào `Agent(..., tools=[...])` đồng thời vẫn kiểm tra xung đột tên với MCP & A2A tools. |
+| **`model.bind_tools(...)`** ([dòng 598–621](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L598-L621) & [dòng 1185–1186](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L1185-L1186)) | Đổi từ `model.bind_tools(tool_defines)` (truyền dict JSON thô ở Bài 1) sang `model.bind_tools(list(structured_tools.values()))` (truyền trực tiếp các đối tượng `BaseTool`). | Đúng chuẩn [`langchain/models#tool-calling`](https://docs.langchain.com/oss/python/langchain/models) (`model.bind_tools([get_weather])`). |
+| **Xóa 2 khối `json.loads` tách `additional_data` thủ công & gọi `structured_tools[name].ainvoke(...)`** ([dòng 885–929](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L885-L929) & [dòng 1352–1411](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L1352-L1411)) | Thực thi tool bằng `tool_result = await structured_tools[name].ainvoke({"name": name, "args": args, "id": tool_call.id, "type": "tool_call"})`; lấy thẳng `content = str(tool_result.content)` và `additional_data = tool_result.artifact`; **xóa 2 khối `try: parsed = json.loads(content)...` (~50 dòng lặp)**. | Chuẩn `ToolCall` → `ToolMessage` của LangChain (`response_format="content_and_artifact"`). Mọi logic không liên quan (cắt `<|`, OTel span `call-tool`, `asyncio.gather`, `token_queue`, `is_final_answer`) vẫn **giữ nguyên 100%** để chờ tách sang Bài 3 & Bài 4. |
+
+---
+
+### 4. Đối chiếu trực tiếp mã nguồn Bản TRƯỚC & Bản SAU của từng hàm
+
+#### 4.1. Lớp `Tool` trong `agent/tool.py`
+
+**Bản TRƯỚC (`agent.template`):**
+```python
+class Tool:
+    def __init__(
+        self,
+        tool_name: str,
+        tool_define: dict,
+        call_tool_function: callable,
+    ) -> None:
+        self.tool_name = tool_name
+        self.tool_define = tool_define
+        self.call_tool_function = call_tool_function
+
+    def __call__(self, *args, **kwds) -> object:
+        return self.call_tool_function(*args, **kwds)
+```
+
+**Bản SAU (`vnpost_deepagent` — LangChain Tools):**
+```python
+class Tool:
+    def __init__(
+        self,
+        tool_name: str,
+        tool_define: dict,
+        call_tool_function: callable,
+    ) -> None:
+        self.tool_name = tool_name
+        self.tool_define = tool_define
+        self.call_tool_function = call_tool_function
+        self._structured_tool: BaseTool | None = None
+
+    @classmethod
+    def from_function(cls, item: BaseTool | Callable) -> "Tool":
+        """Tạo `Tool` từ một công cụ `@tool` (`BaseTool`) của LangChain hoặc hàm Python thông thường."""
+        base_tool = item if isinstance(item, BaseTool) else tool(item)
+        function_schema = convert_to_openai_tool(base_tool)["function"]
+        instance = cls(
+            tool_name=base_tool.name,
+            tool_define={"type": "function", **function_schema},
+            call_tool_function=lambda arguments, meta=None: base_tool.ainvoke(arguments),
+        )
+        instance._structured_tool = base_tool
+        return instance
+
+    def to_structured_tool(self, meta: dict[str, Any] | None = None) -> BaseTool:
+        """Chuyển `Tool` (MCP / A2A) sang `StructuredTool` chuẩn LangChain (`response_format="content_and_artifact"`)."""
+        if self._structured_tool is not None:
+            return self._structured_tool
+
+        schema = self.tool_define.get("function", self.tool_define)
+
+        async def _arun(**kwargs: Any) -> tuple[str, Any]:
+            result = self.call_tool_function(kwargs, meta=meta)
+            if inspect.isawaitable(result):
+                result = await result
+            return unpack_tool_output(result)
+
+        return StructuredTool.from_function(
+            coroutine=_arun,
+            name=self.tool_name,
+            description=schema.get("description", ""),
+            args_schema=schema.get("parameters") or {"type": "object", "properties": {}},
+            response_format="content_and_artifact",
+        )
+
+    def __call__(self, *args, **kwds) -> object:
+        return self.call_tool_function(*args, **kwds)
+```
+
+- **Giải thích thay đổi:** Giữ nguyên 100% giao diện khởi tạo cũ để `MCPClient` và `CustomA2AClient` hoạt động không cần sửa đổi; bổ sung `from_function()` để nạp trực tiếp `@tool` của LangChain, và `to_structured_tool()` để xuất ra `StructuredTool` có `response_format="content_and_artifact"` tự tách `(content, artifact)`.
+
+---
+
+#### 4.2. Khởi tạo `tools` trong `Agent.__init__` & `Agent.create` (`agent/agent.py`)
+
+**Bản TRƯỚC (`agent.template`):**
+```python
+        self.stream = stream
+        # self.tools = tools # TODO: Cho phép người dùng tạo tool trực tiếp khi khởi tạo Agent
+        self.postprocess_func = postprocess_func
+...
+        self = cls(*args, **kwargs)
+        self.tools = {}
+        self.mcp_servers = []
+```
+
+**Bản SAU (`vnpost_deepagent` — LangChain Tools):**
+```python
+        self.stream = stream
+        self.tools = {}
+        for item in (tools.values() if isinstance(tools, dict) else (tools or [])):
+            tool_item = item if isinstance(item, Tool) else Tool.from_function(item)
+            if tool_item.tool_name in self.tools:
+                raise KeyError(f"❌ Tool trùng lặp: {tool_item.tool_name}")
+            self.tools[tool_item.tool_name] = tool_item
+        self.postprocess_func = postprocess_func
+...
+        self = cls(*args, **kwargs)
+        self.mcp_servers = []
+```
+
+- **Giải thích thay đổi:** Giải quyết triệt để dòng `# TODO` bị bỏ dở từ bản gốc — giờ có thể truyền `tools=[my_tool]` (hàm gắn `@tool` của LangChain, hàm Python thường, hoặc `Tool`) ngay khi gọi `Agent.create(...)`, và vẫn tự động kiểm tra trùng tên với các tool nạp từ MCP Server / Remote Agent phía sau.
+
+---
+
+#### 4.3. Thực thi Tool & Tách `additional_data` trong `_execute_tool_call` (`agent/agent.py`)
+
+**Bản TRƯỚC (Bài 1 / `agent.template` — bị lặp 2 lần ở `invoke` và `stream_invoke`):**
+```python
+result = await filtered_tools[name](args, meta=meta)
+content = str(result)
+...
+additional_data = None
+try:
+    parsed = json.loads(content)
+    if isinstance(parsed, dict):
+        keys = set(parsed.keys())
+        if keys == {"result", "additional_data"}:
+            result_content = parsed["result"]
+            content = (
+                result_content
+                if isinstance(result_content, str)
+                else json.dumps(result_content, ensure_ascii=False, indent=2)
+            )
+            additional_data = parsed["additional_data"]
+        elif keys == {"result"}:
+            content = json.dumps(parsed["result"], ensure_ascii=False, indent=2)
+except Exception:
+    pass
+```
+
+**Bản SAU (`vnpost_deepagent` — LangChain `StructuredTool` & `ToolMessage`):**
+```python
+tool_result = await structured_tools[name].ainvoke(
+    {"name": name, "args": args, "id": tool_call.id, "type": "tool_call"}
+)
+content = str(tool_result.content)
+additional_data = tool_result.artifact
+```
+
+- **Giải thích thay đổi:** Khi gọi `.ainvoke()` với một `ToolCall` chuẩn (`type="tool_call"`), `StructuredTool` của LangChain tự chạy hàm thực thi với `response_format="content_and_artifact"` và đóng gói sẵn thành đối tượng `ToolMessage` có `.content` (văn bản cho LLM) và `.artifact` (`additional_data` cho UI), xóa sạch 2 đoạn `json.loads` thủ công bị copy-paste ở 2 nơi.
+
+---
+
+### 5. Tổng hợp so sánh (Bài 2): Hạn chế Code cũ vs. Giá trị Code mới đạt được
+
+| Tiêu chí | Code cũ (`agent.template`) | Code mới sau Bài 2 (`vnpost_deepagent`) |
+| :--- | :--- | :--- |
+| **Viết thêm Tool nội bộ mới** | Chưa hỗ trợ (`# TODO` bỏ dở trong `Agent.__init__`); muốn thêm tool phải dựng MCP Server riêng hoặc tự gõ tay dict JSON Schema dài dòng. | Chỉ cần gắn decorator `@tool` lên hàm Python (LangChain tự sinh schema từ type hints & docstring) và truyền vào `Agent.create(..., tools=[...])`. |
+| **Tách dữ liệu 2 kênh (`result` vs `additional_data`)** | Viết tay 2 khối `try: json.loads(content)` lặp lại ở cả `invoke()` và `stream_invoke()`. | Chuẩn hóa bằng cơ chế native `response_format="content_and_artifact"` → `ToolMessage.content` & `ToolMessage.artifact` tại 1 nơi duy nhất (`agent/tool.py`), giảm thêm **29 dòng code**. |
+| **Tương thích hệ sinh thái LangChain / LangGraph** | Lớp `Tool` tự viết không phải `BaseTool`, nên không đưa vào `@wrap_tool_call` Middleware, `ToolNode` hay `create_agent` được. | Toàn bộ công cụ (MCP, A2A, `@tool`) đều xuất ra chuẩn `BaseTool` / `StructuredTool` — sẵn sàng 100% để Bài 3 gắn `@wrap_tool_call` Middleware và Bài 4 đưa thẳng vào `create_agent` / `StateGraph`. |
+
+---
+
+### 6. Các câu hỏi thường gặp khi trình bày Bài 2 với Sếp (Q&A)
+
+1. **Hỏi: Tại sao không xóa hẳn class `Tool` trong `agent/tool.py` mà vẫn giữ lại rồi thêm `to_structured_tool()`?**
+   - **Đáp:** Vì `agent/mcp_client.py`, `agent/a2a_client.py`, `tests/test_mcp.py` và `tests/agent_fakes.py` đều đang khởi tạo `Tool(...)` và gọi trực tiếp `client.tools["greet"]({"name": "Alice"})`. Giữ vỏ `class Tool` giúp **100% hạ tầng MCP Client, A2A Client và toàn bộ file test cũ chạy nguyên trạng không phải sửa 1 dòng nào**, trong khi bên trong đã chuyển hoàn toàn sang `StructuredTool` của LangChain.
+2. **Hỏi: Cơ chế `content_and_artifact` có làm lộ `additional_data` (như mã HTML giao diện hoặc dữ liệu nặng) lên LLM gây tốn token không?**
+   - **Đáp:** **Tuyệt đối không.** Theo thiết kế của LangChain (`langchain/tools`), trường `ToolMessage.artifact` được tách riêng chỉ dành cho code ứng dụng/UI phía dưới, hoàn toàn ẩn khỏi prompt gửi cho LLM (LLM chỉ nhìn thấy `ToolMessage.content`).
+
+---
+
+## TÁI CẤU TRÚC KIẾN TRÚC MODULE (7 FILE) & KHÓA PHIÊN BẢN PHỤ THUỘC
+
+### 1. Mục tiêu tổ chức lại `hello-goodbye-agent/agent/`
+- Giảm độ phức tạp của `agent/agent.py` (từ `1.550` dòng bản gốc / `1.574` dòng sau bước bọc `StructuredTool` xuống còn **`714` dòng**) và xóa toàn bộ logic bị lặp giữa `invoke()` và `stream_invoke()` (parse `meta`, dựng model & `structured_tools`, thực thi tool song song, chuyển tiếp `is_final_answer`, ghi nhận span OpenTelemetry).
+- Giữ số lượng file **gọn và sát `agent.template`**: bảo toàn 5 file gốc và chỉ tách thêm **2 file** có biên kiến trúc rõ ràng là `model.py` (tầng gọi model LangChain/vLLM) và `servers.py` (tầng adapter phục vụ A2A & HTTP Chat), phụ thuộc **một chiều từ dưới lên**, không có vòng lặp import.
+- Chuẩn hóa toàn bộ comment và docstring trong mã nguồn theo phong cách `agent.template`: chỉ giải thích đúng nghiệp vụ và lý do kỹ thuật, không gắn nhãn tiến độ hay phiên bản.
+- Giữ nguyên 100% không sửa đổi `agent/a2a_client.py`, `agent/mcp_client.py`, `agent_server.py`, `mcp_server/` và toàn bộ thư mục `tests/`.
+
+```mermaid
+flowchart TD
+    Entry["agent_server.py (FastAPI entrypoint)"] --> AgentCore["agent.py (Agent orchestrator - 714 dong)"]
+
+    AgentCore --> Servers["servers.py (A2A Starlette + HTTP Chat - 179 dong)"]
+    AgentCore --> Model["model.py (RequestOptions, vLLM adapter, init_chat_model - 249 dong)"]
+    AgentCore --> ToolMod["tool.py (Tool, StructuredTool, thuc thi song song - 278 dong)"]
+    AgentCore --> Utils["utils.py (AIMessage, thuat ngu, OTel gen_ai - 485 dong)"]
+    AgentCore --> MCP["mcp_client.py (STDIO, SSE, Streamable HTTP - 320 dong)"]
+    AgentCore --> A2ACli["a2a_client.py (CustomA2AClient - 509 dong)"]
+
+    Servers --> Model
+    Utils --> Model
+    ToolMod --> Utils
+    MCP --> ToolMod
+    A2ACli --> ToolMod
+```
+
+### 2. Ánh xạ chi tiết 7 module & vị trí hàm hiện tại
+
+| File | Trạng thái | Số dòng | Thành phần chính & vị trí |
+| :--- | :--- | :---: | :--- |
+| [agent/\_\_init\_\_.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/__init__.py) | Cập nhật | 7 | Export `Agent`, `ContextLengthExceededError`, `Tool` qua `__all__`. |
+| [agent/agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py) | Tái cấu trúc | 714 | `_PreparedTurn` (`L73`), `_register_initial_tools()` (`L87`), `_format_assistant_for_history()` (`L101`), `_format_sse()` (`L114`), `Agent` (`L119`: `__init__`, `create`, `_register_mcp_client`, `get_filtered_tools`, `_default_request_options`, `_prepare_turn`, `_refresh_terminology`, `_step_verify_answer`, `_apply_tool_results`, `invoke`, `stream_invoke`, `close`, `get_remote_agent_instance`, `get_chat_server_instance`). Re-export `ContextLengthExceededError`, `_set_genai_request_params`, `_set_genai_usage` qua `__all__`. |
+| [agent/model.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/model.py) | Thêm mới | 249 | `ContextLengthExceededError` (`L21`), `RequestOptions` (`L33`), `_parse_optional()` (`L47`), `parse_request_options()` (`L63`), `is_context_length_error()` (`L105`), `build_responses_params()` (`L125`), `normalize_vllm_stream()` (`L170`), `adapt_openai_client()` (`L200`), `build_chat_model()` (`L230`). |
+| [agent/servers.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/servers.py) | Thêm mới | 179 | `CustomAgentExecutor` (`L41`), `build_a2a_app()` (`L114`), `MessagesModel` (`L127`), `build_chat_app()` (`L134` với `/`, `/stream`, `/stream/`, `/with_suggestions`). |
+| [agent/tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py) | Cập nhật | 278 | `unpack_tool_output()` (`L22`), `Tool` (`L56`: `__init__`, `from_function`, `to_structured_tool`, `__call__`), `ToolExecutionResult` (`L124`), `normalize_tool_name()` (`L136`), `execute_tool_call()` (`L154`), `execute_tool_calls()` (`L228`), `build_tool_messages()` (`L246`), `extract_final_agent_forward()` (`L263`). |
+| [agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) | Cập nhật | 485 | Dữ liệu & phản hồi LangChain: `to_jsonable()` (`L31`), `FunctionCallFunction` (`L56`), `FunctionCall` (`L63`), `extract_reasoning_text()` (`L74`), `extract_response_metadata()` (`L94`), `finish_reason_from_response()` (`L123`), `process_responses_stream()` (`L138`), `responses_to_message()` (`L208`).<br/>Thuật ngữ tiếng Việt: `load_terminology()` (`L254`), `apply_terminology_hint()` (`L273`).<br/>OpenTelemetry `gen_ai.*`: `extract_parent_span_context()` (`L306`), `extract_last_user_question()` (`L317`), `genai_output_messages_json()` (`L325`), `set_root_span_input()` (`L341`), `set_root_span_output()` (`L354`), `_set_genai_request_params()` (`L375`), `_set_genai_usage()` (`L404`), `set_generation_request_attributes()` (`L417`), `set_generation_response_attributes()` (`L456`). |
+| [agent/a2a_client.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/a2a_client.py) | Giữ nguyên | 509 | Client A2A gọi remote agent, lọc `allowed_agents`, gắn announcement và RAG chunk attributes. |
+| [agent/mcp_client.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/mcp_client.py) | Giữ nguyên | 320 | Client MCP cho 3 transport: STDIO, SSE và Streamable HTTP. |
+
+### 3. Các lỗi tiềm ẩn & trùng lặp đã xử lý
+1. **Dọn tham số thừa ở tầng model:** Loại bỏ tham số `tool_defines` không còn dùng trong `build_responses_params()` ([model.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/model.py#L125)).
+2. **Validate `meta` thống nhất giữa `invoke()` và `stream_invoke()`:** Dùng chung `parse_request_options()` ([model.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/model.py#L63)), từ chối `bool` khi ép sang `int`/`float`, chấp nhận thêm `"minimal"` cho `reasoning_effort`, và thao tác trên bản sao `request_meta` để không làm biến đổi dict `meta` gốc của caller.
+3. **Tránh lỗi schema khi `description` là `None`:** Dùng `schema.get("description") or ""` trong `Tool.to_structured_tool()` ([tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L93-L116)) và thống nhất import `BaseTool`, `StructuredTool`, `tool` từ `langchain_core.tools`.
+4. **Dựng `structured_tools` đúng 1 lần mỗi request:** Trong `stream_invoke()`, `token_queue.put_nowait` được truyền qua `_prepare_turn(..., on_chunk=...)` ngay từ đầu nên cùng một tập `StructuredTool` được dùng cho cả `bind_tools()` và mọi lượt gọi tool thay vì khởi tạo lại từng vòng.
+5. **Chặn JSON argument không phải object:** `execute_tool_call()` ([tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py#L154-L225)) kiểm tra `isinstance(parsed_args, dict)` sau `json.loads()`; nếu sai kiểu (list/chuỗi/số) hoặc lỗi cú pháp thì trả về `"Argument không hợp lệ: ..."` thay vì để exception chung.
+6. **Trích xuất suy luận & metadata nhất quán:** `extract_reasoning_text()` ưu tiên `block["reasoning"]` và chỉ fallback `block["content"][].text` khi vắng trường này để tránh ghép trùng; `extract_response_metadata()` fallback `response.id` sang `response_metadata["id"]` cho cả nhánh non-stream.
+7. **Loại bỏ default mutable & lặp code đăng ký MCP:** Thay toàn bộ tham số mặc định `[]`/`{}` trong `Agent.__init__()` và `Agent.invoke()` bằng `None`; gom 3 khối kết nối STDIO / SSE / Streamable HTTP vào helper `_register_mcp_client()` ([agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py#L230-L255)) vẫn kiểm tra trùng tên và đóng client khi có lỗi.
+8. **Giữ tương thích ngược cho bộ `tests/`:** Re-export `_set_genai_request_params` và `_set_genai_usage` (đúng chữ ký keyword gốc) cùng `ContextLengthExceededError` tại `agent/agent.py` để `tests/test_otel_helpers.py` chạy nguyên trạng.
+
+### 4. Khóa phiên bản phụ thuộc (`pyproject.toml` & `uv.lock`)
+- Khi chạy thử container với các bản `openai >= 2.44` (kiểm tra thực tế trên `2.44.0`, `2.54.0` và `3.59.0`), SDK OpenAI phát sinh 2 thay đổi phá vỡ tương thích ngược:
+  1. `AsyncOpenAI(..., api_key="", default_headers={"apikey": ...})` trong `agent_server.py` (dòng 180–184) bị raise `openai.OpenAIError: Missing credentials` ngay lúc startup.
+  2. `InputTokensDetails` bổ sung trường bắt buộc `cache_write_tokens`, làm lỗi `tests/agent_fakes.py`.
+- Đã cập nhật ràng buộc `"openai>=1.99.9,<2.30.0"` trong [pyproject.toml](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/pyproject.toml#L17) và chạy `uv lock` (CPython `3.13.18`, resolve `172` gói) để đồng bộ [uv.lock](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/uv.lock) với các phiên bản chính:
+
+| Gói | Ràng buộc trong `pyproject.toml` | Phiên bản đã khóa trong `uv.lock` |
+| :--- | :--- | :--- |
+| `langchain` | `>=1.0.0,<2.0.0` | `1.5.3` |
+| `langchain-core` | `>=1.0.0,<2.0.0` | `1.9.3` |
+| `langchain-openai` | `>=1.0.0,<2.0.0` | `1.3.4` |
+| `langgraph` | `>=1.0.0,<2.0.0` | `1.3.1` |
+| `openai` | `>=1.99.9,<2.30.0` | `2.29.0` |
+
+### 5. Khác biệt nội bộ ghi nhận khi đối chiếu với `agent.template`
+Trên 6 kịch bản đối chiếu (`invoke` non-stream, `invoke` stream + reasoning, `stream_invoke` SSE, `call_agent` với `is_final_answer=True` cho cả hai luồng, và `verify_prompt`), **đầu ra JSON, chuỗi sự kiện SSE và thuộc tính span `generate-response` khớp 100% (`0 diff`)**. Các khác biệt nội bộ duy nhất là:
+1. Payload `input` gửi `/v1/responses`: `langchain-openai` bổ sung trường `"type": "message"` cho mỗi item `system`/`user`/`assistant`.
+2. Vòng gọi LLM sau tool call (khi assistant không kèm text): `langchain-openai` bỏ item rỗng `{"role": "assistant", "content": ""}` đứng trước `function_call` (`4` item thay vì `5`).
+3. Thuộc tính `gen_ai.tool.call.result` trên span `call-tool <name>`: ghi `ToolMessage.content` sạch thay vì chuỗi JSON gộp `additional_data`.
+4. Cờ `tools[].strict`: `model.bind_tools([StructuredTool])` gửi `{"type", "name", "description", "parameters"}` mà không đính `"strict": true` từ `tool_define` gốc (tương thích bình thường khi gọi live tới gateway `vietnampost-llm`).
+
+### 6. Kết quả kiểm thử xác minh
+- **Kiểm tra tĩnh AST:** Không còn import thừa, không thiếu symbol, đồ thị phụ thuộc không vòng lặp, không có nhãn tiến độ/phiên bản trong comment hoặc docstring.
+- **Unit tests gốc trong container `vnpost-deepagent` (`pytest-9.2.0`, Python `3.13.18`, `openai 2.29.0`):** `22 passed, 1 warning in 4.67s` (gồm `test_agent_generate_response_output`, `test_agent_tool_span_parentage`, `test_stream_invoke`, `test_stream_invoke_otel`, `test_mcp_tool_wrapper`, `test_otel_helpers`).
+- **Kiểm tra live trên container `vnpost-deepagent` (`http://localhost:11003`, trạng thái `healthy`):** Gọi thành công `GET /healthz`, `GET /terminology`, `POST /chat/` (hỏi đáp thường và gọi MCP `greet` tách `additional_data`), `POST /chat/stream` (TTFT `0.73s`, `1.910` ký tự reasoning, đủ chuỗi `reasoning → tool_start → tool_result → reasoning → token → done → [DONE]`), `POST /chat/with_suggestions` (`5` gợi ý), `GET /a2a/.well-known/agent-card.json` và `POST /a2a/` (`message/send`).
+- **MCP server thật qua 3 transport:** STDIO (`0.0053s`), SSE (`0.0050s`) và Streamable HTTP (`0.0089s`) đều nạp đủ `['greet', 'bye', 'get_secret_data']` và thực thi `greet` thành công.
