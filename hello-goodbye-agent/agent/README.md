@@ -1,19 +1,19 @@
 # Package `agent`
 
-Package triển khai lớp `Agent` điều phối hội thoại bằng LangGraph (`StateGraph`), gọi LLM qua LangChain (`init_chat_model`, `StructuredTool` với `content_and_artifact`), kết nối MCP server (qua `.mcp.json` chuẩn Claude hoặc tham số danh sách), gọi remote agent theo giao thức A2A và expose dịch vụ HTTP Chat / A2A.
+Package triển khai lớp `Agent` điều phối hội thoại bằng LangGraph (`StateGraph` dùng `AnyMessage` + `add_messages`), gọi LLM qua LangChain (`init_chat_model`, `StructuredTool` với `content_and_artifact`), kết nối MCP server qua `.mcp.json` chuẩn Claude, gọi remote agent theo giao thức A2A và expose dịch vụ HTTP Chat / A2A.
 
 ## Cấu trúc thư mục
 
 ```text
 agent/
 ├── __init__.py     # Export Agent, ContextLengthExceededError, Tool
-├── agent.py        # Lớp điều phối Agent (khởi tạo, chuẩn bị AgentContext, invoke, stream_invoke)
-├── graph.py        # Đồ thị LangGraph StateGraph (call_model, execute_tools, verify_answer)
+├── agent.py        # Lớp điều phối Agent (khởi tạo, dựng AgentContext, invoke, stream_invoke)
+├── graph.py        # Đồ thị LangGraph StateGraph (AnyMessage + add_messages, call_model <-> execute_tools)
 ├── model.py        # RequestOptions, nhận diện lỗi ngữ cảnh, adapter vLLM và init_chat_model
-├── tool.py         # Tool, unpack_tool_output, StructuredTool và thực thi song song tool call
+├── tool.py         # Tool, unpack_tool_output, StructuredTool (cached local tool) và thực thi trả ToolMessage
 ├── servers.py      # Adapter A2A server (Starlette) và HTTP chat server (FastAPI)
-├── utils.py        # to_jsonable, FunctionCall, to_model_messages, đọc stream/message, thuật ngữ và OTel gen_ai.*
-├── mcp_client.py   # MCP client (STDIO, SSE, Streamable HTTP) và bộ nạp cấu hình .mcp.json
+├── utils.py        # Chuyển đổi dict <-> BaseMessage ở biên API, stream LangChain, thuật ngữ và OTel gen_ai.*
+├── mcp_client.py   # MCP client (STDIO, SSE, Streamable HTTP) và parser .mcp.json bằng Pydantic
 └── a2a_client.py   # Client gọi remote agent theo giao thức A2A
 ```
 

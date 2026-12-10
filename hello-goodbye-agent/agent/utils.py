@@ -1,4 +1,4 @@
-"""Tiện ích giải mã phản hồi LangChain, thuật ngữ viết tắt tiếng Việt và OpenTelemetry."""
+"""Tiện ích chuyển đổi `BaseMessage` ở biên API, đọc stream LangChain, thuật ngữ và OTel."""
 
 import json
 import re
@@ -8,7 +8,15 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    AnyMessage,
+    ChatMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
 from otel_helpers import set_request_attributes
@@ -16,24 +24,14 @@ from pydantic import BaseModel
 
 from .model import NON_DICT_ARGS_KEY, RequestOptions
 
-# Giá trị `incomplete_details.reason` khi phản hồi chạm trần output của endpoint `/responses`.
 _INCOMPLETE_MAX_OUTPUT = "max_output_tokens"
-
-# Giá trị `finish_reason` chuẩn hóa thống nhất cho log, OpenTelemetry và kiểm tra tràn ngữ cảnh.
 _FINISH_STOP = "stop"
 _FINISH_TOOL_CALLS = "tool_calls"
 _FINISH_LENGTH = "length"
 
 
-# --- Chuẩn hóa dữ liệu & giải mã message LangChain ---
-
-
 def to_jsonable(value: Any) -> Any:
-    """Chuyển đệ quy dữ liệu chứa Pydantic `BaseModel` sang dạng có thể `json.dumps`.
-
-    Các key nội bộ bắt đầu bằng `_` trong dict và các đối tượng callable (như callback
-    stream theo request) bị loại bỏ để không rò ra log, trace hoặc payload trả về client.
-    """
+    """Chuyển đệ quy dữ liệu sang dạng serialize được bằng `json.dumps`, bỏ key `_` và callable."""
     if isinstance(value, BaseModel):
         return value.model_dump()
     if isinstance(value, dict):
@@ -49,30 +47,13 @@ def to_jsonable(value: Any) -> Any:
     return str(value)
 
 
-class FunctionCallFunction(BaseModel):
-    """Tên hàm và chuỗi JSON tham số của một tool call theo cấu trúc chat."""
-
-    name: str
-    arguments: str = ""
-
-
-class FunctionCall(BaseModel):
-    """Tool call chuẩn hóa theo cấu trúc `{id, function: {name, arguments}}`.
-
-    Dùng thống nhất cho tầng thực thi tool, lịch sử hội thoại, ghi log và thuộc tính
-    `gen_ai.output.messages` trên OpenTelemetry.
-    """
-
-    id: str
-    function: FunctionCallFunction
+def normalize_tool_name(raw_name: str) -> str:
+    """Cắt bỏ hậu tố đặc biệt bắt đầu bằng `<|` do một số model vLLM sinh dư sau tên tool."""
+    return raw_name.split("<|")[0]
 
 
 def extract_reasoning_text(content_blocks: Sequence[dict[str, Any]]) -> str:
-    """Trích nội dung suy luận từ danh sách `content_blocks` của message LangChain.
-
-    Ưu tiên đọc trường `reasoning` trực tiếp trên block `type == "reasoning"`; chỉ duyệt
-    mảng `content[].text` khi không có trường `reasoning` để tránh ghép trùng nội dung.
-    """
+    """Trích nội dung suy luận từ `content_blocks`, ưu tiên `block["reasoning"]` để tránh lặp."""
     parts: list[str] = []
     for block in content_blocks:
         if not isinstance(block, dict) or block.get("type") != "reasoning":
@@ -90,23 +71,15 @@ def extract_reasoning_text(content_blocks: Sequence[dict[str, Any]]) -> str:
 def extract_response_metadata(
     response: Any,
 ) -> tuple[str, str, tuple[int, int, int] | None]:
-    """Đọc định danh phản hồi, tên model và thống kê token từ message của LangChain.
-
-    Returns:
-        tuple: `(response_id, response_model, usage_tokens)`, trong đó `usage_tokens` là
-        `(input_tokens, output_tokens, total_tokens)` hoặc `None` nếu model không trả về
-        thông tin usage.
-    """
+    """Đọc `(response_id, response_model, usage_tokens)` từ `AIMessage` / `AIMessageChunk`."""
     if response is None:
         return "", "", None
-
     metadata = response.response_metadata or {}
     response_id = str(response.id or metadata.get("id") or "")
     response_model = str(metadata.get("model_name") or metadata.get("model") or "")
     usage = response.usage_metadata
     if not usage:
         return response_id, response_model, None
-
     return (
         response_id,
         response_model,
@@ -119,156 +92,131 @@ def extract_response_metadata(
 
 
 def finish_reason_from_response(response: Any, has_tool_calls: bool) -> str:
-    """Chuẩn hóa trạng thái kết thúc trong `response_metadata` về `"length"`, `"tool_calls"` hoặc `"stop"`."""
+    """Chuẩn hóa trạng thái kết thúc trong `response_metadata` về `length`, `tool_calls` hoặc `stop`."""
     if response is not None and response.response_metadata:
         metadata = response.response_metadata
         if metadata.get("normalized_finish_reason") == _FINISH_LENGTH:
             return _FINISH_LENGTH
-        incomplete_details = metadata.get("incomplete_details") or {}
-        if (
-            metadata.get("status") == "incomplete"
-            and incomplete_details.get("reason") == _INCOMPLETE_MAX_OUTPUT
-        ):
+        details = metadata.get("incomplete_details") or {}
+        if metadata.get("status") == "incomplete" and details.get("reason") == _INCOMPLETE_MAX_OUTPUT:
             return _FINISH_LENGTH
     return _FINISH_TOOL_CALLS if has_tool_calls else _FINISH_STOP
 
 
-def normalize_tool_name(raw_name: str) -> str:
-    """Cắt bỏ hậu tố đặc biệt bắt đầu bằng `<|` do một số model vLLM sinh dư sau tên tool."""
-    return raw_name.split("<|")[0]
+def _split_tool_calls(
+    raw_calls: Sequence[tuple[str, str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[bool, int]] | None]:
+    """Tách tool call thành `(tool_calls, invalid_tool_calls, mixed_order)` và giải bọc non-dict JSON."""
+    valid_calls: list[dict[str, Any]] = []
+    invalid_calls: list[dict[str, Any]] = []
+    order: list[tuple[bool, int]] = []
+    for call_id, raw_name, raw_arguments in raw_calls:
+        name = normalize_tool_name(raw_name)
+        if isinstance(raw_arguments, str):
+            try:
+                parsed: Any = json.loads(raw_arguments)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict) and set(parsed.keys()) == {NON_DICT_ARGS_KEY}:
+                raw_arguments = str(parsed[NON_DICT_ARGS_KEY])
+                parsed = None
+        else:
+            parsed = raw_arguments
+
+        if isinstance(parsed, dict):
+            order.append((True, len(valid_calls)))
+            valid_calls.append({"id": call_id, "name": name, "args": parsed, "type": "tool_call"})
+        else:
+            order.append((False, len(invalid_calls)))
+            invalid_calls.append(
+                {
+                    "id": call_id,
+                    "name": name,
+                    "args": "" if raw_arguments is None else str(raw_arguments),
+                    "error": "Invalid tool call arguments JSON",
+                    "type": "invalid_tool_call",
+                }
+            )
+    return valid_calls, invalid_calls, (order if valid_calls and invalid_calls else None)
 
 
-def _unwrap_raw_arguments(raw_arguments: str) -> str:
-    """Khôi phục chuỗi `arguments` gốc nếu đã được `adapt_openai_client` bọc tạm bằng `NON_DICT_ARGS_KEY`."""
-    try:
-        parsed = json.loads(raw_arguments)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return raw_arguments
-    if isinstance(parsed, dict) and set(parsed.keys()) == {NON_DICT_ARGS_KEY}:
-        return str(parsed[NON_DICT_ARGS_KEY])
-    return raw_arguments
-
-
-def _to_function_call(item: Mapping[str, Any], *, serialize_arguments: bool) -> FunctionCall:
-    """Chuyển một mục `tool_calls` hoặc `invalid_tool_calls` của LangChain sang `FunctionCall`."""
-    raw_arguments = item.get("args")
-    arguments = (
-        json.dumps(raw_arguments or {}, ensure_ascii=False)
-        if serialize_arguments
-        else str(raw_arguments or "")
-    )
-    return FunctionCall(
-        id=str(item.get("id") or ""),
-        function=FunctionCallFunction(
-            name=normalize_tool_name(str(item.get("name") or "")),
-            arguments=arguments,
-        ),
-    )
-
-
-def _extract_raw_function_calls(response: Any) -> list[FunctionCall]:
-    """Đọc block `type == "function_call"` gốc trong `response.content` để không mất JSON lỗi khi stream."""
-    raw_content = getattr(response, "content", None)
-    if not isinstance(raw_content, list):
-        return []
+def iter_ai_tool_calls(message: AIMessage) -> list[tuple[bool, Mapping[str, Any]]]:
+    """Liệt kê `(is_valid, call_dict)` của `AIMessage` theo đúng thứ tự model phát sinh."""
+    order = message.additional_kwargs.get("_call_order")
+    if order:
+        return [
+            (is_valid, (message.tool_calls if is_valid else message.invalid_tool_calls)[index])
+            for is_valid, index in order
+        ]
     return [
-        FunctionCall(
-            id=str(block.get("call_id") or block.get("id") or ""),
-            function=FunctionCallFunction(
-                name=normalize_tool_name(str(block.get("name") or "")),
-                arguments=_unwrap_raw_arguments(str(block.get("arguments") or "")),
-            ),
-        )
-        for block in raw_content
-        if isinstance(block, Mapping) and block.get("type") == "function_call"
+        *((True, call) for call in message.tool_calls),
+        *((False, call) for call in message.invalid_tool_calls),
     ]
 
 
-def to_model_messages(serialized_messages: Sequence[dict[str, Any]]) -> list[Any]:
-    """Chuyển lịch sử message sang đầu vào an toàn cho `model.ainvoke()` / `model.astream()`.
+def normalize_ai_message(
+    response: Any,
+    postprocess_func: Callable[[str], str],
+    *,
+    text_override: str | None = None,
+    reasoning_override: str | None = None,
+) -> AIMessage:
+    """Chuẩn hóa phản hồi model thành `AIMessage` native có `id` mới và giữ nguyên JSON tool lỗi."""
+    if response is None:
+        return AIMessage(content="")
 
-    Khi message `assistant` chứa tool call có `arguments` không phải chuỗi JSON object hợp lệ
-    (ví dụ JSON bị gãy cú pháp do LLM sinh ở vòng trước), bộ chuyển đổi dict mặc định của
-    `langchain_core` sẽ raise `JSONDecodeError`. Hàm này chuyển riêng các message đó sang
-    `AIMessage` tách rõ `tool_calls` và `invalid_tool_calls` để payload gửi `/v1/responses`
-    vẫn giữ nguyên chuỗi thô cho LLM tự sửa ở lượt kế tiếp.
-    """
-    converted: list[Any] = []
-    for message in serialized_messages:
-        raw_tool_calls = message.get("tool_calls")
-        if message.get("role") != "assistant" or not raw_tool_calls:
-            converted.append(message)
-            continue
-
-        valid_tool_calls: list[dict[str, Any]] = []
-        invalid_tool_calls: list[dict[str, Any]] = []
-        has_openai_shape = True
-        for tool_call in raw_tool_calls:
-            if not isinstance(tool_call, Mapping) or "function" not in tool_call:
-                has_openai_shape = False
-                break
-            function_data = tool_call.get("function") or {}
-            call_id = str(tool_call.get("id") or "")
-            name = normalize_tool_name(str(function_data.get("name") or ""))
-            raw_arguments = function_data.get("arguments")
-            try:
-                parsed_arguments = (
-                    json.loads(raw_arguments)
-                    if isinstance(raw_arguments, str)
-                    else raw_arguments
-                )
-            except (json.JSONDecodeError, TypeError, ValueError):
-                parsed_arguments = None
-
-            if isinstance(parsed_arguments, dict):
-                valid_tool_calls.append(
-                    {"id": call_id, "name": name, "args": parsed_arguments, "type": "tool_call"}
-                )
-            else:
-                invalid_tool_calls.append(
-                    {
-                        "id": call_id,
-                        "name": name,
-                        "args": "" if raw_arguments is None else str(raw_arguments),
-                        "error": "Invalid tool call arguments JSON",
-                        "type": "invalid_tool_call",
-                    }
-                )
-
-        if has_openai_shape and invalid_tool_calls:
-            converted.append(
-                AIMessage(
-                    content=message.get("content") or "",
-                    tool_calls=valid_tool_calls,
-                    invalid_tool_calls=invalid_tool_calls,
-                )
+    raw_content = getattr(response, "content", None)
+    raw_blocks = (
+        [
+            (
+                str(block.get("call_id") or block.get("id") or ""),
+                str(block.get("name") or ""),
+                str(block.get("arguments") or ""),
             )
-        else:
-            converted.append(message)
-    return converted
+            for block in raw_content
+            if isinstance(block, Mapping) and block.get("type") == "function_call"
+        ]
+        if isinstance(raw_content, list)
+        else []
+    )
+    source_calls = raw_blocks or [
+        (str(call.get("id") or ""), str(call.get("name") or ""), call.get("args") or {})
+        for call in response.tool_calls or ()
+    ] + [
+        (str(call.get("id") or ""), str(call.get("name") or ""), str(call.get("args") or ""))
+        for call in response.invalid_tool_calls or ()
+    ]
+    valid_calls, invalid_calls, call_order = _split_tool_calls(source_calls)
+
+    raw_text = response.text if text_override is None else text_override
+    reasoning = (
+        extract_reasoning_text(response.content_blocks)
+        if reasoning_override is None
+        else reasoning_override
+    )
+    extra: dict[str, Any] = {}
+    if reasoning.strip():
+        extra["reasoning_content"] = reasoning
+    if call_order is not None:
+        extra["_call_order"] = call_order
+
+    return AIMessage(
+        content=postprocess_func(raw_text).strip(),
+        tool_calls=valid_calls,
+        invalid_tool_calls=invalid_calls,
+        additional_kwargs=extra,
+    )
 
 
-async def process_responses_stream(
+async def consume_model_stream(
     stream: Any,
     postprocess_func: Callable[[str], str],
+    *,
     on_text: Callable[[str], None] | None = None,
     on_reasoning: Callable[[str], None] | None = None,
-) -> tuple[str, dict[str, Any], float | None, float, dict[str, Any]]:
-    """Tiêu thụ stream `AIMessageChunk` từ `model.astream()` và gom nội dung hoàn chỉnh.
-
-    Các chunk được cộng dồn trực tiếp bằng toán tử `+` để nối trọn vẹn mảnh JSON của
-    `tool_calls`, `response_metadata` và `usage_metadata`.
-
-    Args:
-        stream: Async iterator phát ra `AIMessageChunk`.
-        postprocess_func: Hàm hậu xử lý văn bản trả lời sau khi kết thúc stream.
-        on_text: Callback nhận ngay từng mảnh văn bản trả lời khi stream.
-        on_reasoning: Callback nhận ngay từng mảnh nội dung suy luận khi stream.
-
-    Returns:
-        tuple: `(reasoning_content, ai_message, first_response_time, end_response_time, stream_meta)`.
-    """
-    message_content = ""
+) -> tuple[AIMessage, str, float | None, float, str, str, str, tuple[int, int, int]]:
+    """Đọc stream `AIMessageChunk`, bắn callback theo thời gian thực và trả về `AIMessage` gộp."""
+    text_content = ""
     reasoning_content = ""
     first_response_time: float | None = None
     final_response: AIMessageChunk | None = None
@@ -276,78 +224,138 @@ async def process_responses_stream(
     async for chunk in stream:
         text_delta = chunk.text
         reasoning_delta = extract_reasoning_text(chunk.content_blocks)
-
         if (
             reasoning_delta or text_delta or chunk.tool_call_chunks or chunk.tool_calls
         ) and first_response_time is None:
             first_response_time = time.perf_counter()
-
         if text_delta:
             if on_text is not None:
                 on_text(text_delta)
-            message_content += text_delta
+            text_content += text_delta
         if reasoning_delta:
             if on_reasoning is not None:
                 on_reasoning(reasoning_delta)
             reasoning_content += reasoning_delta
-
         final_response = chunk if final_response is None else final_response + chunk
 
-    _, _, tool_calls = responses_to_message(final_response, postprocess_func)
-    finish_reason = finish_reason_from_response(final_response, bool(tool_calls))
+    ai_message = normalize_ai_message(
+        final_response,
+        postprocess_func,
+        text_override=text_content,
+        reasoning_override=reasoning_content,
+    )
+    has_calls = bool(ai_message.tool_calls or ai_message.invalid_tool_calls)
+    finish_reason = finish_reason_from_response(final_response, has_calls)
     response_id, response_model, usage_tokens = extract_response_metadata(final_response)
-    input_tokens, output_tokens, total_tokens = usage_tokens or (0, 0, 0)
-
     return (
+        ai_message,
         reasoning_content,
-        {
-            "role": "assistant",
-            "content": postprocess_func(message_content).strip(),
-            "tool_calls": tool_calls,
-        },
         first_response_time,
         time.perf_counter(),
-        {
-            "response_id": response_id,
-            "model": response_model,
-            "finish_reason": finish_reason,
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "total_tokens": total_tokens,
-        },
+        response_id,
+        response_model,
+        finish_reason,
+        usage_tokens or (0, 0, 0),
     )
 
 
-def responses_to_message(
-    response: Any,
-    postprocess_func: Callable[[str], str],
-) -> tuple[str, str, list[FunctionCall]]:
-    """Tách văn bản trả lời, suy luận và danh sách tool call từ message của LangChain.
+def messages_from_dicts(raw_messages: Sequence[Mapping[str, Any]]) -> list[AnyMessage]:
+    """Chuyển lịch sử dict đầu vào từ API sang danh sách `BaseMessage` native cho `StateGraph`."""
+    converted: list[AnyMessage] = []
+    for raw in raw_messages:
+        role = raw.get("role")
+        content = "" if raw.get("content") is None else raw.get("content")
+        if role == "system":
+            converted.append(SystemMessage(content=content))
+        elif role == "user":
+            converted.append(HumanMessage(content=content))
+        elif role == "tool":
+            converted.append(
+                ToolMessage(
+                    content=content,
+                    tool_call_id=str(raw.get("tool_call_id") or ""),
+                    name=str(raw.get("name") or ""),
+                    artifact=raw.get("additional_data"),
+                )
+            )
+        elif role == "assistant":
+            pairs: list[tuple[str, str, Any]] = []
+            for raw_call in raw.get("tool_calls") or ():
+                call = raw_call.model_dump() if isinstance(raw_call, BaseModel) else raw_call
+                if not isinstance(call, Mapping):
+                    continue
+                if "function" in call:
+                    fn = call.get("function") or {}
+                    pairs.append((str(call.get("id") or ""), str(fn.get("name") or ""), fn.get("arguments")))
+                else:
+                    pairs.append((str(call.get("id") or ""), str(call.get("name") or ""), call.get("args")))
+            valid_calls, invalid_calls, call_order = _split_tool_calls(pairs)
+            extra = {"_call_order": call_order} if call_order is not None else {}
+            converted.append(
+                AIMessage(
+                    content=content,
+                    tool_calls=valid_calls,
+                    invalid_tool_calls=invalid_calls,
+                    additional_kwargs=extra,
+                )
+            )
+        else:
+            converted.append(ChatMessage(role=str(role or "user"), content=content))
+    return converted
 
-    Các `invalid_tool_calls` (chuỗi JSON arguments bị lỗi cú pháp do LLM sinh ra) vẫn được
-    giữ nguyên chuỗi thô để tầng thực thi tool phản hồi thông báo tham số không hợp lệ.
 
-    Returns:
-        tuple: `(reasoning_content, message_content, tool_calls)`.
-    """
-    if response is None:
-        return "", "", []
+def message_to_dict(
+    message: AnyMessage,
+    *,
+    include_artifact: bool = False,
+    omit_empty_tool_calls: bool = False,
+) -> dict[str, Any]:
+    """Serialize một `BaseMessage` sang dict chat JSON chuẩn cho client và OpenTelemetry."""
+    if isinstance(message, SystemMessage):
+        return {"role": "system", "content": message.content}
+    if isinstance(message, HumanMessage):
+        return {"role": "user", "content": message.content}
+    if isinstance(message, ToolMessage):
+        payload: dict[str, Any] = {
+            "role": "tool",
+            "tool_call_id": message.tool_call_id,
+            "content": message.content,
+        }
+        if include_artifact and message.artifact is not None:
+            payload["additional_data"] = to_jsonable(message.artifact)
+        return payload
+    if isinstance(message, AIMessage):
+        serialized_calls = [
+            {
+                "id": str(call.get("id") or ""),
+                "function": {
+                    "name": str(call.get("name") or ""),
+                    "arguments": (
+                        json.dumps(call.get("args") or {}, ensure_ascii=False)
+                        if is_valid
+                        else str(call.get("args") or "")
+                    ),
+                },
+            }
+            for is_valid, call in iter_ai_tool_calls(message)
+        ]
+        payload = {"role": "assistant", "content": message.content}
+        if serialized_calls or not omit_empty_tool_calls:
+            payload["tool_calls"] = serialized_calls
+        return payload
+    return {"role": message.role, "content": message.content}
 
-    tool_calls = _extract_raw_function_calls(response) or [
-        *(_to_function_call(item, serialize_arguments=True) for item in response.tool_calls or ()),
-        *(
-            _to_function_call(item, serialize_arguments=False)
-            for item in response.invalid_tool_calls or ()
-        ),
-    ]
-    return (
-        extract_reasoning_text(response.content_blocks),
-        postprocess_func(response.text.strip()),
-        tool_calls,
-    )
+
+def messages_to_dicts(
+    messages: Sequence[AnyMessage],
+    *,
+    include_artifact: bool = False,
+) -> list[dict[str, Any]]:
+    """Serialize chuỗi `BaseMessage` sang danh sách dict chuẩn (ẩn `artifact` khi không bật cờ)."""
+    return [message_to_dict(message, include_artifact=include_artifact) for message in messages]
 
 
-# --- Thuật ngữ & từ viết tắt tiếng Việt ---
+# --- Thuật ngữ & dựng input gửi model ---
 
 
 def load_terminology(path: str) -> dict[str, str]:
@@ -371,110 +379,70 @@ def _normalize_text(text: str) -> str:
     )
 
 
-def apply_terminology_hint(
-    messages: list[dict[str, Any]],
-    base_system_message: str,
-    abbreviations: Mapping[str, str],
-) -> None:
-    """Cập nhật gợi ý từ viết tắt vào system message ở đầu `messages`.
-
-    Cần chạy lại trước mỗi lượt gọi LLM vì kết quả trả về từ tool hoặc remote agent có thể
-    chứa thêm thuật ngữ mới chưa xuất hiện ở câu hỏi ban đầu.
-    """
-    if not (messages and messages[0].get("role") == "system" and abbreviations):
-        return
-    combined_text = " ".join(
-        message.get("content") or ""
-        for message in messages
-        if isinstance(message.get("content"), str)
-    )
+def _build_terminology_hint(messages: Sequence[AnyMessage], abbreviations: Mapping[str, str]) -> str:
+    """Tạo đoạn gợi ý từ viết tắt khớp trong nội dung các message hiện có."""
+    combined_text = " ".join(message.content for message in messages if isinstance(message.content, str))
     normalized_text = _normalize_text(combined_text)
-    matched = {
-        key: definition
+    matched = [
+        f"- {key}: {definition}"
         for key, definition in abbreviations.items()
         if re.search(r"\b" + re.escape(_normalize_text(key)) + r"\b", normalized_text)
-    }
-    hint = (
-        "\nMột số từ viết tắt, thuật ngữ:\n"
-        + "\n".join(f"- {key}: {definition}" for key, definition in matched.items())
-        if matched
-        else ""
-    )
-    messages[0]["content"] = base_system_message + hint
+    ]
+    return "\nMột số từ viết tắt, thuật ngữ:\n" + "\n".join(matched) if matched else ""
+
+
+def build_llm_messages(
+    state_messages: Sequence[AnyMessage],
+    base_system_message: str,
+    abbreviations: Mapping[str, str],
+) -> list[AnyMessage]:
+    """Tạo bản `list[AnyMessage]` gửi LLM: chèn `SystemMessage` (kèm thuật ngữ) và khối `<think>`."""
+    llm_messages: list[AnyMessage] = [SystemMessage(content=base_system_message)] if base_system_message else []
+    for message in state_messages:
+        if isinstance(message, AIMessage) and message.additional_kwargs:
+            reasoning = message.additional_kwargs.get("reasoning_content", "")
+            content = f"<think>\n{reasoning}\n</think>\n\n{message.content}" if reasoning else message.content
+            llm_messages.append(message.model_copy(update={"content": content, "additional_kwargs": {}}))
+        else:
+            llm_messages.append(message)
+
+    if llm_messages and isinstance(llm_messages[0], SystemMessage) and abbreviations:
+        system_base = base_system_message or str(llm_messages[0].content)
+        llm_messages[0] = SystemMessage(
+            content=system_base + _build_terminology_hint(llm_messages, abbreviations)
+        )
+    return llm_messages
 
 
 # --- OpenTelemetry (`gen_ai.*` semantic conventions) ---
 
 
 def extract_parent_span_context(meta: dict[str, Any]) -> Context | None:
-    """Trích xuất parent span context từ carrier `meta["otel_context"]` do caller A2A gửi sang.
-
-    Chỉ trả về context khi span cha hợp lệ để tránh tạo root span ngoài ý muốn đối với các
-    lời gọi HTTP thông thường vốn đã có ambient span từ FastAPI.
-    """
+    """Trích xuất parent span context từ carrier `meta["otel_context"]` khi hợp lệ."""
     extracted = propagate.extract(meta.get("otel_context") or {})
-    parent_span_context = trace.get_current_span(extracted).get_span_context()
-    return extracted if parent_span_context.is_valid else None
+    return extracted if trace.get_current_span(extracted).get_span_context().is_valid else None
 
 
-def extract_last_user_question(messages: Sequence[dict[str, Any]]) -> str:
-    """Lấy nội dung tin nhắn `role == "user"` gần nhất trong hội thoại."""
-    return next(
-        (message.get("content", "") for message in reversed(messages) if message.get("role") == "user"),
-        "",
-    )
-
-
-def genai_output_messages_json(message: dict[str, Any]) -> str:
-    """Serialize output message của assistant (kèm `tool_calls`) cho `gen_ai.output.messages`.
-
-    Bắt buộc giữ trường `tool_calls` khi có để backend observability đối chiếu đúng tool đã
-    được gọi so với danh sách khai báo trong `gen_ai.tool.definitions`.
-    """
-    output: dict[str, Any] = {
-        "role": message.get("role", "assistant"),
-        "content": message.get("content", ""),
-    }
-    tool_calls = to_jsonable(message.get("tool_calls") or [])
-    if tool_calls:
-        output["tool_calls"] = tool_calls
-    return json.dumps([output], ensure_ascii=False)
-
-
-def set_root_span_input(span: Any, user_question: str, meta: dict[str, Any]) -> None:
+def set_root_span_input(span: Any, user_question: Any, meta: dict[str, Any]) -> None:
     """Gắn input và metadata định danh lên root HTTP span đúng một lần."""
     if span.is_recording() and "gen_ai.input.messages" not in span.attributes:
         span.set_attribute(
             "gen_ai.input.messages",
-            json.dumps(
-                {"messages": [{"role": "user", "content": user_question}]},
-                ensure_ascii=False,
-            ),
+            json.dumps({"messages": [{"role": "user", "content": user_question}]}, ensure_ascii=False),
         )
         set_request_attributes(span, meta)
 
 
 def set_root_span_output(span: Any, new_messages: Sequence[dict[str, Any]]) -> None:
-    """Gắn câu trả lời assistant cuối cùng lên root HTTP span đúng một lần.
-
-    Giữ lần ghi đầu tiên để các lời gọi phụ trên cùng request (như `/with_suggestions`) không
-    ghi đè câu trả lời chính.
-    """
+    """Gắn câu trả lời assistant cuối cùng lên root HTTP span đúng một lần."""
     if span.is_recording() and "gen_ai.output.messages" not in span.attributes:
         final_answer = next(
-            (
-                message.get("content") or ""
-                for message in reversed(new_messages)
-                if message.get("role") == "assistant"
-            ),
+            (msg.get("content") or "" for msg in reversed(new_messages) if msg.get("role") == "assistant"),
             "",
         )
         span.set_attribute(
             "gen_ai.output.messages",
-            json.dumps(
-                {"messages": [{"role": "assistant", "content": final_answer}]},
-                ensure_ascii=False,
-            ),
+            json.dumps({"messages": [{"role": "assistant", "content": final_answer}]}, ensure_ascii=False),
         )
 
 
@@ -506,13 +474,7 @@ def _set_genai_request_params(
         span.set_attribute("gen_ai.request.reasoning_effort", reasoning_effort)
 
 
-def _set_genai_usage(
-    span: Any,
-    *,
-    input_tokens: int,
-    output_tokens: int,
-    total_tokens: int,
-) -> None:
+def _set_genai_usage(span: Any, *, input_tokens: int, output_tokens: int, total_tokens: int) -> None:
     """Gắn thống kê token sử dụng theo semantic convention `gen_ai.usage.*`."""
     span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
     span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
@@ -528,7 +490,7 @@ def set_generation_request_attributes(
     is_streaming: bool,
     tool_defines_json: str,
     serialized_messages: Sequence[dict[str, Any]],
-    user_question: str,
+    user_question: Any,
     meta: dict[str, Any],
 ) -> None:
     """Gắn đầy đủ thuộc tính đầu vào cho span `generate-response`."""
@@ -562,7 +524,7 @@ def set_generation_response_attributes(
     response_model: str,
     finish_reason: str,
     reasoning_content: str,
-    message: dict[str, Any],
+    ai_message: AIMessage,
     usage_tokens: tuple[int, int, int] | None,
     first_token_wall: float | None = None,
 ) -> None:
@@ -573,13 +535,9 @@ def set_generation_response_attributes(
     span.set_attribute("response.reasoning", reasoning_content or "")
     if usage_tokens is not None:
         input_tokens, output_tokens, total_tokens = usage_tokens
-        _set_genai_usage(
-            span,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens,
-        )
-    span.set_attribute("gen_ai.output.messages", genai_output_messages_json(message))
+        _set_genai_usage(span, input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=total_tokens)
+    output_dict = message_to_dict(ai_message, omit_empty_tool_calls=True)
+    span.set_attribute("gen_ai.output.messages", json.dumps([output_dict], ensure_ascii=False))
     if first_token_wall is not None:
         span.set_attribute(
             "gen_ai.response.first_token_time",

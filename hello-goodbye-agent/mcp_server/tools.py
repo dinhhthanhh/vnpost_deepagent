@@ -2,8 +2,6 @@ from mcp.server.fastmcp import Context
 
 from .utils.mcp_server_utils import tool_wrapper
 
-# from .config import settings
-
 
 def add_tools(mcp):
     @mcp.tool()

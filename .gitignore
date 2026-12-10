@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.pytest_cache/
 logs/
 rag-minio/
 .env

@@ -146,3 +146,66 @@ def test_agent_create_loads_mcp_json_and_skips_disabled(tmp_path):
             await agent.close()
 
     asyncio.run(_run())
+
+
+def test_mcp_client_and_agent_create_close_opened_sessions_on_failure(monkeypatch, tmp_path):
+    from agent import agent as agent_module
+    from agent.mcp_client import MCPClient
+
+    closed_events: list[str] = []
+
+    class _FailingListClient(MCPClient):
+        async def connect(self) -> None:
+            pass
+
+        async def list_tools(self):
+            raise RuntimeError("list_tools boom")
+
+        async def close(self) -> None:
+            closed_events.append("list_tools_client")
+
+    with pytest.raises(RuntimeError, match="list_tools boom"):
+        asyncio.run(_FailingListClient.create())
+    assert closed_events == ["list_tools_client"]
+
+    class _OpenedClient:
+        tools = {}
+
+        async def close(self) -> None:
+            closed_events.append("first_server")
+
+    calls = 0
+
+    async def _fake_create_mcp_client(spec):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _OpenedClient()
+        raise RuntimeError("second server boom")
+
+    config_file = tmp_path / ".mcp.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "first": {"type": "stdio", "command": "python"},
+                    "second": {"type": "stdio", "command": "python"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(agent_module, "create_mcp_client", _fake_create_mcp_client)
+
+    with pytest.raises(RuntimeError, match="second server boom"):
+        asyncio.run(
+            Agent.create(
+                openai_client=make_fake_client([]),
+                model_name="fake-model",
+                temperature=0.0,
+                get_system_message=lambda meta: "",
+                mcp_config_file=str(config_file),
+                terminology_file=str(tmp_path / "terminology.json"),
+            )
+        )
+    assert closed_events == ["list_tools_client", "first_server"]

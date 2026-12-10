@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import partial
 from typing import Any, Literal
 
 from mcp import ClientSession, StdioServerParameters
@@ -15,6 +16,17 @@ from mcp.client.streamable_http import streamablehttp_client
 from opentelemetry import context as otel_context
 from opentelemetry import propagate, trace
 from otel_helpers import add_request_baggage
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from .tool import Tool
 
@@ -22,8 +34,13 @@ _DEFAULT_SSE_TIMEOUT = 5.0
 _DEFAULT_HTTP_TIMEOUT = 30.0
 _DEFAULT_SSE_READ_TIMEOUT = 300.0
 _ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
-_HTTP_TRANSPORT_ALIASES = frozenset({"http", "streamable-http", "streamable_http"})
-_SUPPORTED_TRANSPORTS = ("stdio", "http", "streamable-http", "sse")
+_TRANSPORT_MAP: dict[str, Literal["stdio", "sse", "http"]] = {
+    "stdio": "stdio",
+    "sse": "sse",
+    "http": "http",
+    "streamable-http": "http",
+    "streamable_http": "http",
+}
 
 
 class MCPConnectionError(Exception):
@@ -66,153 +83,98 @@ def _expand_env_vars(raw_text: str, server_name: str) -> str:
     return _ENV_VAR_PATTERN.sub(_replace, raw_text)
 
 
-def _parse_string_map(raw_map: Any, field_name: str, server_name: str) -> dict[str, str]:
-    """Kiểm tra trường object dạng `dict[str, str]` và nội suy biến môi trường từng giá trị."""
-    if raw_map is None:
-        return {}
-    if not isinstance(raw_map, Mapping):
-        raise ValueError(f"MCP server '{server_name}': trường '{field_name}' phải là JSON object.")
-    parsed: dict[str, str] = {}
-    for key, value in raw_map.items():
-        if not isinstance(key, str) or not isinstance(value, str):
-            raise ValueError(
-                f"MCP server '{server_name}': mọi cặp key/value trong '{field_name}' phải là chuỗi."
-            )
-        parsed[key] = _expand_env_vars(value, server_name)
-    return parsed
+class _MCPServerEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    type: StrictStr | None = None
+    command: StrictStr | None = None
+    args: list[StrictStr] = Field(default_factory=list)
+    env: dict[StrictStr, StrictStr] | None = None
+    cwd: StrictStr | None = None
+    url: StrictStr | None = None
+    headers: dict[StrictStr, StrictStr] | None = None
+    timeout: StrictInt | StrictFloat | None = Field(default=None, gt=0)
+    sse_read_timeout: StrictInt | StrictFloat | None = Field(
+        default=_DEFAULT_SSE_READ_TIMEOUT, gt=0
+    )
+    disabled: StrictBool = False
+
+    @field_validator("sse_read_timeout", mode="before")
+    @classmethod
+    def _default_sse_read_timeout(cls, value: Any) -> Any:
+        return _DEFAULT_SSE_READ_TIMEOUT if value is None else value
+
+    @model_validator(mode="after")
+    def _validate_transport_fields(self) -> "_MCPServerEntry":
+        if self.type is None:
+            if self.command is not None and self.url is None:
+                transport: Literal["stdio", "sse", "http"] = "stdio"
+            else:
+                raise ValueError("bắt buộc khai báo 'type' (stdio, http, streamable-http, sse).")
+        else:
+            mapped = _TRANSPORT_MAP.get(self.type.strip().lower())
+            if mapped is None:
+                raise ValueError(f"không hỗ trợ transport '{self.type}'.")
+            transport = mapped
+
+        self.type = transport
+        if transport == "stdio":
+            if not self.command or not self.command.strip():
+                raise ValueError("transport 'stdio' yêu cầu 'command' là chuỗi không rỗng.")
+        elif not self.url or not self.url.strip():
+            raise ValueError(f"transport '{transport}' yêu cầu 'url' là chuỗi không rỗng.")
+        return self
 
 
-def _parse_positive_seconds(
-    raw_value: Any,
-    field_name: str,
-    server_name: str,
-    default: float | None = None,
-) -> float | None:
-    """Kiểm tra giá trị timeout dương (đơn vị giây), từ chối kiểu `bool`."""
-    if raw_value is None:
-        return default
-    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)) or raw_value <= 0:
-        raise ValueError(
-            f"MCP server '{server_name}': trường '{field_name}' phải là số dương (giây)."
-        )
-    return float(raw_value)
+class _MCPConfigFile(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    mcpServers: dict[StrictStr, _MCPServerEntry]
 
 
 def parse_mcp_servers_config(config_data: Mapping[str, Any]) -> list[MCPServerSpec]:
-    """Phân tích dictionary cấu hình chuẩn Claude (`{"mcpServers": {...}}`) thành `MCPServerSpec`.
-
-    Hỗ trợ quy ước chung của Claude Desktop và Claude Code:
-    - `stdio` (hoặc bỏ trống `type` khi khai báo `command`): `command`, tùy chọn `args`, `env`, `cwd`.
-    - `http` (alias `streamable-http`, `streamable_http`): `url`, tùy chọn `headers`.
-    - `sse`: `url`, tùy chọn `headers`.
-    - Trường dùng chung tùy chọn: `timeout` (giây), `sse_read_timeout` (giây), `disabled` (bool).
-    - Hỗ trợ nội suy `${VAR}` và `${VAR:-default}` trong `command`, `args`, `env`, `cwd`, `url`, `headers`.
-    """
-    if not isinstance(config_data, Mapping) or "mcpServers" not in config_data:
+    """Phân tích dictionary cấu hình chuẩn Claude (`{"mcpServers": {...}}`) thành `MCPServerSpec`."""
+    if not isinstance(config_data, Mapping):
         raise ValueError("Cấu hình MCP phải là JSON object chứa khóa gốc 'mcpServers'.")
-
-    raw_servers = config_data["mcpServers"]
-    if not isinstance(raw_servers, Mapping):
-        raise ValueError("Khóa 'mcpServers' phải là JSON object ánh xạ tên server sang cấu hình.")
-
+    parsed = _MCPConfigFile.model_validate(config_data)
     specs: list[MCPServerSpec] = []
-    for server_name, raw_entry in raw_servers.items():
-        if not isinstance(server_name, str) or not server_name.strip():
+    for server_name, entry in parsed.mcpServers.items():
+        if not server_name.strip():
             raise ValueError("Tên MCP server trong 'mcpServers' phải là chuỗi không rỗng.")
-        if not isinstance(raw_entry, Mapping):
-            raise ValueError(f"MCP server '{server_name}': cấu hình server phải là JSON object.")
-
-        disabled = raw_entry.get("disabled", False)
-        if not isinstance(disabled, bool):
-            raise ValueError(f"MCP server '{server_name}': trường 'disabled' phải là boolean.")
-
-        raw_type = raw_entry.get("type")
-        if raw_type is None:
-            if "command" in raw_entry and "url" not in raw_entry:
-                transport = "stdio"
-            else:
-                raise ValueError(
-                    f"MCP server '{server_name}': bắt buộc khai báo 'type' "
-                    f"({', '.join(_SUPPORTED_TRANSPORTS)})."
-                )
-        elif isinstance(raw_type, str):
-            normalized_type = raw_type.strip().lower()
-            if normalized_type == "stdio":
-                transport = "stdio"
-            elif normalized_type == "sse":
-                transport = "sse"
-            elif normalized_type in _HTTP_TRANSPORT_ALIASES:
-                transport = "http"
-            else:
-                raise ValueError(
-                    f"MCP server '{server_name}': không hỗ trợ transport '{raw_type}'. "
-                    f"Các giá trị hợp lệ: {', '.join(_SUPPORTED_TRANSPORTS)}."
-                )
-        else:
-            raise ValueError(f"MCP server '{server_name}': trường 'type' phải là chuỗi.")
-
-        timeout = _parse_positive_seconds(raw_entry.get("timeout"), "timeout", server_name)
-        sse_read_timeout = _parse_positive_seconds(
-            raw_entry.get("sse_read_timeout"),
-            "sse_read_timeout",
-            server_name,
-            default=_DEFAULT_SSE_READ_TIMEOUT,
-        )
-
-        if transport == "stdio":
-            raw_command = raw_entry.get("command")
-            if not isinstance(raw_command, str) or not raw_command.strip():
-                raise ValueError(
-                    f"MCP server '{server_name}': transport 'stdio' yêu cầu 'command' là chuỗi không rỗng."
-                )
-            raw_args = raw_entry.get("args", [])
-            if not isinstance(raw_args, list) or not all(isinstance(arg, str) for arg in raw_args):
-                raise ValueError(
-                    f"MCP server '{server_name}': trường 'args' phải là danh sách chuỗi."
-                )
-            raw_cwd = raw_entry.get("cwd")
-            if raw_cwd is not None and not isinstance(raw_cwd, str):
-                raise ValueError(f"MCP server '{server_name}': trường 'cwd' phải là chuỗi.")
-
+        expand = partial(_expand_env_vars, server_name=server_name)
+        timeout = float(entry.timeout) if entry.timeout is not None else None
+        if entry.type == "stdio":
             specs.append(
                 MCPServerSpec(
                     name=server_name,
                     transport="stdio",
-                    command=_expand_env_vars(raw_command, server_name),
-                    args=tuple(_expand_env_vars(arg, server_name) for arg in raw_args),
-                    env=_parse_string_map(raw_entry.get("env"), "env", server_name),
-                    cwd=_expand_env_vars(raw_cwd, server_name) if raw_cwd is not None else None,
+                    command=expand(entry.command),
+                    args=tuple(expand(arg) for arg in entry.args),
+                    env={key: expand(val) for key, val in (entry.env or {}).items()},
+                    cwd=expand(entry.cwd) if entry.cwd is not None else None,
                     timeout=timeout,
-                    disabled=disabled,
+                    disabled=entry.disabled,
                 )
             )
-            continue
-
-        raw_url = raw_entry.get("url")
-        if not isinstance(raw_url, str) or not raw_url.strip():
-            raise ValueError(
-                f"MCP server '{server_name}': transport '{transport}' yêu cầu 'url' là chuỗi không rỗng."
+        else:
+            specs.append(
+                MCPServerSpec(
+                    name=server_name,
+                    transport=entry.type,
+                    url=expand(entry.url),
+                    headers={key: expand(val) for key, val in (entry.headers or {}).items()},
+                    timeout=timeout,
+                    sse_read_timeout=float(entry.sse_read_timeout),
+                    disabled=entry.disabled,
+                )
             )
-        specs.append(
-            MCPServerSpec(
-                name=server_name,
-                transport=transport,
-                url=_expand_env_vars(raw_url, server_name),
-                headers=_parse_string_map(raw_entry.get("headers"), "headers", server_name),
-                timeout=timeout,
-                sse_read_timeout=sse_read_timeout,
-                disabled=disabled,
-            )
-        )
-
     return specs
 
 
 def load_mcp_servers_config(config_path: str) -> list[MCPServerSpec]:
     """Đọc và phân tích file cấu hình `.mcp.json` từ đường dẫn `config_path`."""
     with open(config_path, "r", encoding="utf-8") as file:
-        config_data = json.load(file)
-    return parse_mcp_servers_config(config_data)
+        return parse_mcp_servers_config(json.load(file))
 
 
 async def create_mcp_client(spec: MCPServerSpec) -> "MCPClient":
@@ -225,14 +187,8 @@ async def create_mcp_client(spec: MCPServerSpec) -> "MCPClient":
             env=spec.env or None,
             cwd=spec.cwd,
         )
-    if spec.transport == "sse":
-        return await SSEMCPClient.create(
-            mcp_server_url=spec.url,
-            timeout=spec.timeout,
-            headers=spec.headers or None,
-            sse_read_timeout=spec.sse_read_timeout,
-        )
-    return await StreamableHTTPMCPClient.create(
+    client_cls = SSEMCPClient if spec.transport == "sse" else StreamableHTTPMCPClient
+    return await client_cls.create(
         mcp_server_url=spec.url,
         timeout=spec.timeout,
         headers=spec.headers or None,
@@ -243,18 +199,24 @@ async def create_mcp_client(spec: MCPServerSpec) -> "MCPClient":
 class MCPClient:
     """Lớp cơ sở quản lý phiên kết nối, lấy schema tool và gọi tool trên MCP server."""
 
-    timeout: timedelta | None
-    _session: ClientSession | None
-    _client_context: Any
-    _session_context: Any
+    def __init__(self, timeout: float | None = None) -> None:
+        self.timeout = timedelta(seconds=timeout) if timeout is not None else None
+        self.closed = False
+        self.tools: dict[str, Tool] = {}
+        self._session: ClientSession | None = None
+        self._client_context: Any = None
+        self._session_context: Any = None
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> "MCPClient":
         """Factory async tạo instance, mở kết nối tới MCP server và đăng ký `self.tools`."""
         instance = cls(*args, **kwargs)
-        instance.closed = False
         await instance.connect()
-
+        try:
+            listed_tools = (await instance.list_tools()).tools
+        except Exception:
+            await instance.close()
+            raise
         instance.tools = {
             mcp_tool.name: Tool(
                 tool_name=mcp_tool.name,
@@ -271,7 +233,7 @@ class MCPClient:
                     meta=meta,
                 ),
             )
-            for mcp_tool in (await instance.list_tools()).tools
+            for mcp_tool in listed_tools
         }
         return instance
 
@@ -309,9 +271,7 @@ class MCPClient:
             else otel_context.get_current()
         )
         propagate.inject(carrier, context=add_request_baggage(base_context, forwarded_meta))
-        mcp_meta = {**forwarded_meta, "otel_context": carrier}
-
-        result = await self._session.call_tool(name, arguments, meta=mcp_meta)
+        result = await self._session.call_tool(name, arguments, meta={**forwarded_meta, "otel_context": carrier})
         return result.content[0].text
 
     async def close(self) -> None:
@@ -335,6 +295,7 @@ class STDIOMCPClient(MCPClient):
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
     ) -> None:
+        super().__init__(timeout)
         self.command = command
         self.args = list(args)
         merged_env = {**os.environ, **env} if env else os.environ.copy()
@@ -344,10 +305,6 @@ class STDIOMCPClient(MCPClient):
             env=merged_env,
             cwd=cwd,
         )
-        self.timeout = timedelta(seconds=timeout) if timeout is not None else None
-        self._session = None
-        self._client_context = None
-        self._session_context = None
 
     async def connect(self) -> None:
         """Khởi chạy tiến trình MCP server qua STDIO và hoàn tất bước `initialize`."""
@@ -360,8 +317,10 @@ class STDIOMCPClient(MCPClient):
         )
 
 
-class SSEMCPClient(MCPClient):
-    """MCP client kết nối tới MCP server từ xa qua SSE (Server-Sent Events)."""
+class _RemoteMCPClient(MCPClient):
+    """Lớp dùng chung cho MCP client kết nối mạng qua SSE hoặc Streamable HTTP."""
+
+    _default_http_timeout: float
 
     def __init__(
         self,
@@ -370,61 +329,44 @@ class SSEMCPClient(MCPClient):
         headers: Mapping[str, str] | None = None,
         sse_read_timeout: float = _DEFAULT_SSE_READ_TIMEOUT,
     ) -> None:
+        super().__init__(timeout)
         self.mcp_server_url = mcp_server_url
-        self.http_timeout = timeout if timeout is not None else _DEFAULT_SSE_TIMEOUT
+        self.http_timeout = timeout if timeout is not None else self._default_http_timeout
         self.sse_read_timeout = sse_read_timeout
         self.headers = dict(headers) if headers else None
-        self.timeout = timedelta(seconds=timeout) if timeout is not None else None
-        self._session = None
-        self._client_context = None
-        self._session_context = None
+
+    def _transport_kwargs(self) -> dict[str, Any]:
+        return {
+            "url": self.mcp_server_url,
+            "headers": self.headers,
+            "timeout": self.http_timeout,
+            "sse_read_timeout": self.sse_read_timeout,
+        }
+
+
+class SSEMCPClient(_RemoteMCPClient):
+    """MCP client kết nối tới MCP server từ xa qua SSE (Server-Sent Events)."""
+
+    _default_http_timeout = _DEFAULT_SSE_TIMEOUT
 
     async def connect(self) -> None:
         """Mở luồng SSE tới MCP server và hoàn tất bước `initialize`."""
-        self._client_context = sse_client(
-            url=self.mcp_server_url,
-            headers=self.headers,
-            timeout=self.http_timeout,
-            sse_read_timeout=self.sse_read_timeout,
-        )
+        self._client_context = sse_client(**self._transport_kwargs())
         read_stream, write_stream = await self._client_context.__aenter__()
         await self._open_session(
-            read_stream,
-            write_stream,
-            f"Lỗi giao thức MCP với {self.mcp_server_url}",
+            read_stream, write_stream, f"Lỗi giao thức MCP với {self.mcp_server_url}"
         )
 
 
-class StreamableHTTPMCPClient(MCPClient):
+class StreamableHTTPMCPClient(_RemoteMCPClient):
     """MCP client kết nối tới MCP server từ xa qua Streamable HTTP."""
 
-    def __init__(
-        self,
-        mcp_server_url: str,
-        timeout: float | None = None,
-        headers: Mapping[str, str] | None = None,
-        sse_read_timeout: float = _DEFAULT_SSE_READ_TIMEOUT,
-    ) -> None:
-        self.mcp_server_url = mcp_server_url
-        self.http_timeout = timeout if timeout is not None else _DEFAULT_HTTP_TIMEOUT
-        self.sse_read_timeout = sse_read_timeout
-        self.headers = dict(headers) if headers else None
-        self.timeout = timedelta(seconds=timeout) if timeout is not None else None
-        self._session = None
-        self._client_context = None
-        self._session_context = None
+    _default_http_timeout = _DEFAULT_HTTP_TIMEOUT
 
     async def connect(self) -> None:
         """Mở kết nối Streamable HTTP tới MCP server và hoàn tất bước `initialize`."""
-        self._client_context = streamablehttp_client(
-            url=self.mcp_server_url,
-            headers=self.headers,
-            timeout=self.http_timeout,
-            sse_read_timeout=self.sse_read_timeout,
-        )
+        self._client_context = streamablehttp_client(**self._transport_kwargs())
         read_stream, write_stream, _ = await self._client_context.__aenter__()
         await self._open_session(
-            read_stream,
-            write_stream,
-            f"Kết nối tới MCP server thất bại: {self.mcp_server_url}",
+            read_stream, write_stream, f"Kết nối tới MCP server thất bại: {self.mcp_server_url}"
         )

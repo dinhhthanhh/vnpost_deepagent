@@ -4,7 +4,7 @@ Phủ các tình huống biên:
 1. LLM sinh `arguments` JSON gãy cú pháp hoặc không phải object (và trộn lẫn tool call hợp lệ
    cùng tool call lỗi trong cùng một lượt): vòng gọi kế tiếp vẫn gửi nguyên chuỗi thô cho LLM
    tự sửa thay vì raise `JSONDecodeError`.
-2. Hậu tố đặc thù `<|...` trên tên tool từ vLLM được chuẩn hóa ngay trong `responses_to_message`.
+2. Hậu tố đặc thù `<|...` trên tên tool từ vLLM được chuẩn hóa ngay trong `normalize_ai_message`.
 3. Tool Python cục bộ truyền qua `Agent(tools=[...])` tự tách `additional_data` qua
    `unpack_tool_output` và giữ nguyên `@tool(response_format="content_and_artifact")`.
 4. Lịch sử nhiều lượt chứa `additional_data` trên message `role: "tool"` không bị gửi lên LLM.
@@ -254,9 +254,8 @@ def test_state_graph_topology_and_invalid_recursion_limit():
 
     agent, _ = _make_recording_agent([])
     node_names = set(agent.graph.get_graph().nodes)
-    assert {"__start__", "call_model", "execute_tools", "verify_answer", "__end__"}.issubset(
-        node_names
-    )
+    assert {"__start__", "call_model", "execute_tools", "__end__"}.issubset(node_names)
+    assert "verify_answer" not in node_names
 
     for invalid_limit in (0, 1, -5, True):
         with pytest.raises(ValueError):
@@ -368,23 +367,11 @@ def test_state_graph_streams_remote_agent_chunks_and_forwards_final_answer():
     assert done_messages[-1] == {"role": "assistant", "content": "Phần 1 Phần 2", "tool_calls": []}
 
 
-def test_state_graph_verify_answer_and_context_length_overflow():
+def test_state_graph_handles_context_length_overflow():
     import pytest
     from openai.types.responses.response import IncompleteDetails
 
     from agent import ContextLengthExceededError
-
-    agent, _ = _make_recording_agent(
-        [
-            llm_final_response("Nháp ban đầu"),
-            llm_final_response("Không đúng mẫu"),
-            llm_final_response("Câu trả lời đã sửa lại: Bản chuẩn"),
-            llm_final_response("Câu trả lời chính xác."),
-        ]
-    )
-    agent.verify_prompt = "Kiểm tra: {answer}"
-    result = asyncio.run(agent.invoke([{"role": "user", "content": "hỏi"}]))
-    assert result[-1]["content"] == "Bản chuẩn"
 
     truncated = _response([], usage=_usage(), status="incomplete").model_copy(
         update={"incomplete_details": IncompleteDetails(reason="max_output_tokens")}
@@ -416,4 +403,47 @@ def test_state_graph_verify_answer_and_context_length_overflow():
         ]
 
     assert asyncio.run(_run_stream()) == [{"type": "error", "detail": "Context length exceeded"}]
+
+
+def test_local_tool_reuses_cached_structured_tool():
+    wrapped = Tool.from_function(greet_plain)
+    assert wrapped.to_structured_tool({"session_id": "1"}) is wrapped.to_structured_tool({"session_id": "2"})
+
+
+def test_servers_handle_recursion_limit_and_midstream_a2a_error():
+    from fastapi.testclient import TestClient
+
+    from agent.servers import CustomAgentExecutor, build_chat_app
+
+    loop_agent, _ = _make_recording_agent(
+        [llm_tool_call_response("ping", {}) for _ in range(5)],
+        tools=[ping],
+    )
+    loop_agent.recursion_limit = 4
+    client = TestClient(build_chat_app(loop_agent))
+    response = client.post("/", json={"messages": [{"role": "user", "content": "lặp"}], "meta": {}})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Maximum agent steps exceeded"
+
+    class _MidstreamErrorAgent:
+        async def stream_invoke(self, messages, meta=None):
+            yield 'data: {"type": "token", "content": "đoạn cắt dở"}\n\n'
+            yield 'data: {"type": "error", "detail": "Context length exceeded"}\n\n'
+
+    events = []
+
+    class _Queue:
+        async def enqueue_event(self, event):
+            events.append(event)
+
+    context = SimpleNamespace(
+        task_id="t1",
+        context_id="c1",
+        metadata={},
+        get_user_input=lambda: "hỏi",
+    )
+    asyncio.run(CustomAgentExecutor(_MidstreamErrorAgent()).execute(context, _Queue()))
+    final_part = events[-1].parts[0].root
+    assert "không tìm thấy nội dung này" in final_part.text
+
 

@@ -264,13 +264,12 @@ def adapt_openai_client(openai_client: Any) -> Any:
 
 
 def build_chat_model(
-    openai_client: Any,
+    adapted_client: Any,
     model_name: str,
     options: RequestOptions,
     structured_tools: Sequence[BaseTool],
 ) -> Any:
-    """Khởi tạo chat model LangChain dùng Responses API và gắn danh sách `BaseTool`."""
-    adapted_client = adapt_openai_client(openai_client)
+    """Khởi tạo chat model LangChain dùng Responses API từ client đã bọc và gắn `BaseTool`."""
     # Bắt buộc truyền cả `root_async_client` và `async_client` vì `BaseChatOpenAI.validate_environment`
     # sẽ khởi tạo lại `AsyncOpenAI` mặc định và ghi đè `root_async_client` nếu `async_client` rỗng.
     model = init_chat_model(

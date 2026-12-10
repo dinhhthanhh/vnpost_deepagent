@@ -15,6 +15,7 @@ from a2a.types import AgentCard, TaskState, TaskStatus, TaskStatusUpdateEvent
 from a2a.utils import new_agent_text_message
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
 
 from .model import ContextLengthExceededError
@@ -24,6 +25,7 @@ _EMPTY_OR_OVERFLOW_MESSAGE = (
 )
 _INTERNAL_ERROR_MESSAGE = "Đã có lỗi xảy ra."
 _CONTEXT_TOO_LONG_DETAIL = "Cuộc hội thoại quá dài, xin vui lòng bắt đầu một cuộc hội thoại mới"
+_MAX_STEPS_DETAIL = "Maximum agent steps exceeded"
 _SUGGESTION_INSTRUCTION = (
     "Hãy tạo ra 5 câu hỏi gợi ý mà người dùng có thể hỏi tiếp mà bạn có thể trả lời được.\n"
     "Câu hỏi phải ở dạng người dùng hỏi: ví dụ 'Thời tiết hôm nay như thế nào?' "
@@ -49,6 +51,7 @@ class CustomAgentExecutor(AgentExecutor):
         try:
             full_text = ""
             additional_data: list[Any] = []
+            stream_failed = False
             task_id = context.task_id or uuid.uuid4().hex
             context_id = context.context_id or uuid.uuid4().hex
 
@@ -87,8 +90,11 @@ class CustomAgentExecutor(AgentExecutor):
                     for message in payload.get("new_messages", []):
                         if isinstance(message, dict) and message.get("additional_data"):
                             additional_data.extend(message["additional_data"])
+                elif chunk_type == "error":
+                    stream_failed = True
+                    break
 
-            if not full_text:
+            if stream_failed or not full_text:
                 final_payload = _EMPTY_OR_OVERFLOW_MESSAGE
             elif additional_data:
                 final_payload = json.dumps(
@@ -130,12 +136,20 @@ def build_chat_app(agent: Any) -> FastAPI:
     """Tạo FastAPI sub-app expose các route `/`, `/stream` và `/with_suggestions`."""
     app = FastAPI(title="Chat Agent Server")
 
-    @app.post("/")
-    async def invoke_endpoint(body: MessagesModel) -> list[dict[str, Any]]:
+    async def _invoke_or_http_error(
+        messages: list[dict[str, Any]],
+        meta: dict[str, Any],
+    ) -> list[dict[str, Any]]:
         try:
-            return await agent.invoke(messages=body.messages, meta=body.meta)
+            return await agent.invoke(messages=messages, meta=meta)
         except ContextLengthExceededError as error:
             raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from error
+        except GraphRecursionError as error:
+            raise HTTPException(status_code=500, detail=_MAX_STEPS_DETAIL) from error
+
+    @app.post("/")
+    async def invoke_endpoint(body: MessagesModel) -> list[dict[str, Any]]:
+        return await _invoke_or_http_error(body.messages, body.meta)
 
     @app.post("/stream")
     @app.post("/stream/")
@@ -150,23 +164,19 @@ def build_chat_app(agent: Any) -> FastAPI:
 
     @app.post("/with_suggestions")
     async def invoke_with_suggestions(body: MessagesModel) -> dict[str, Any]:
-        try:
-            new_messages = await agent.invoke(messages=body.messages, meta=body.meta)
-        except ContextLengthExceededError as error:
-            raise HTTPException(status_code=413, detail=_CONTEXT_TOO_LONG_DETAIL) from error
-
+        new_messages = await _invoke_or_http_error(body.messages, body.meta)
         suggestion_messages = [
             *body.messages,
             *new_messages,
             {"role": "user", "content": _SUGGESTION_INSTRUCTION},
         ]
 
-        # Nếu bước sinh gợi ý chạm trần ngữ cảnh thì vẫn giữ nguyên câu trả lời chính.
+        # Nếu bước sinh gợi ý chạm trần ngữ cảnh hoặc bước lặp thì vẫn giữ nguyên câu trả lời chính.
         try:
             suggestion_result = await agent.invoke(messages=suggestion_messages, meta=body.meta)
             suggestion_text = suggestion_result[-1]["content"]
             suggestions = [line.strip() for line in suggestion_text.split("\n") if line.strip()]
-        except ContextLengthExceededError:
+        except (ContextLengthExceededError, GraphRecursionError):
             suggestions = []
 
         return {"new_messages": new_messages, "suggestions": suggestions}

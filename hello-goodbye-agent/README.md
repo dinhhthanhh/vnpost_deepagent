@@ -20,6 +20,9 @@ Về cách chạy mcp_server: Xem README.md trong thư mục mcp_server
 ├── agent/                            # Thư mục chứa code cho Agent
 │   ├── __init__.py
 │   ├── agent.py
+│   ├── graph.py
+│   ├── model.py
+│   ├── servers.py
 │   ├── a2a_client.py
 │   ├── mcp_client.py
 │   ├── tool.py
@@ -32,16 +35,14 @@ Về cách chạy mcp_server: Xem README.md trong thư mục mcp_server
 │   ├── tools.py                      # File chứa các tool mcp_server cung cấp
 │   └── utils/
 │
-├── tests/                            # Thư mục chứa một số file có thể hữu ích để kiểm tra kết nối đến mcp server
+├── tests/                            # Bộ kiểm thử pytest (unit & integration tests)
 │
+├── .mcp.json                         # Cấu hình MCP server chuẩn Claude
 ├── agent_card.json                   # Agent card (mô tả khả năng của agent cho A2A)
-├── eval/
-│   └── agent/                        # Đánh giá agent end-to-end (LLM-as-judge)
 │
 ├── agent_server.py                   # Điểm vào chính của chương trình (FastAPI server)
 ├── config.py                         # Cấu hình (đọc từ .env)
 ├── system_prompt.md                  # System prompt của agent
-├── verify_prompt.md                  # Prompt dùng cho bước verify câu trả lời
 ├── terminology.json                  # Từ viết tắt / thuật ngữ
 ├── README.md
 ├── ARCHITECTURE.md
@@ -146,18 +147,10 @@ Khi hệ thống mở rộng thành **multi-agent**: mỗi agent chỉ cần gi�
 `OTEL_EXPORTER_ENDPOINT` trỏ về collector (host:4318) — collector là điểm kết nối
 duy nhất tới các backend, agent không cần biết backend nào tồn tại.
 
-Lưu ý: eval (`eval/agent/`) chủ động tắt OTEL nên trace eval không lẫn vào backend.
-
 ## Sửa template cho agent cụ thể
 * Sửa file mcp_server/tools.py: định nghĩa các tool có trên mcp server
 * Sửa file agent_server.py: cấu hình agent (model, MCP server, remote agent, system prompt, ...)
 * Chạy lại server bằng lệnh `uvicorn` ở trên.
-
-## 🚀 Evaluate agent
-* Đánh giá agent end-to-end (LLM-as-judge): xem `eval/agent/README.md`
-```bash
-docker exec hello-goodbye-agent sh -lc "uv run --group eval python eval/agent/eval_agent.py --input eval/agent/SAMPLE_eval_agent_input.xlsx"
-```
 
 ## Lưu ý
 * Khi dùng **kết nối qua stdio** (MCP server được khởi chạy trực tiếp từ code phía client), server được khởi động một lần khi agent được tạo (trong `lifespan` của FastAPI) và giữ kết nối trong suốt vòng đời của server.
