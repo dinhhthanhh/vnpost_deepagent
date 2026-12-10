@@ -115,7 +115,7 @@ def is_context_length_error(error: APIStatusError) -> bool:
     - HTTP 413 Request Entity Too Large: proxy chặn do body request quá lớn.
     - HTTP 400 kèm thông điệp vượt độ dài ngữ cảnh hoặc ngân sách sinh token bằng 0.
     """
-    status_code = getattr(error, "status_code", None)
+    status_code = error.status_code
     if status_code == 413:
         return True
     if status_code == 400:
@@ -160,11 +160,11 @@ def build_responses_params(model_name: str, options: RequestOptions) -> dict[str
     if reasoning_effort in ("low", "medium", "high"):
         params["reasoning"] = {"effort": reasoning_effort}
     elif reasoning_effort in ("minimal", "xhigh", "none"):
-        extra_body.setdefault("reasoning_effort", reasoning_effort)
+        extra_body["reasoning_effort"] = reasoning_effort
     elif reasoning_effort == "enable":
-        extra_body.setdefault("chat_template_kwargs", {"enable_thinking": True})
+        extra_body["chat_template_kwargs"] = {"enable_thinking": True}
     elif reasoning_effort == "disable":
-        extra_body.setdefault("chat_template_kwargs", {"enable_thinking": False})
+        extra_body["chat_template_kwargs"] = {"enable_thinking": False}
 
     if extra_body:
         params["extra_body"] = extra_body

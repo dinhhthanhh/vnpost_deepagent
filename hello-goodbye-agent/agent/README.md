@@ -1,13 +1,14 @@
 # Package `agent`
 
-Package triển khai lớp `Agent` điều phối LLM qua LangChain (`init_chat_model`, `StructuredTool` với `content_and_artifact`), kết nối MCP server (qua `.mcp.json` chuẩn Claude hoặc tham số danh sách), gọi remote agent theo giao thức A2A và expose dịch vụ HTTP Chat / A2A.
+Package triển khai lớp `Agent` điều phối hội thoại bằng LangGraph (`StateGraph`), gọi LLM qua LangChain (`init_chat_model`, `StructuredTool` với `content_and_artifact`), kết nối MCP server (qua `.mcp.json` chuẩn Claude hoặc tham số danh sách), gọi remote agent theo giao thức A2A và expose dịch vụ HTTP Chat / A2A.
 
 ## Cấu trúc thư mục
 
 ```text
 agent/
 ├── __init__.py     # Export Agent, ContextLengthExceededError, Tool
-├── agent.py        # Lớp điều phối Agent (khởi tạo, invoke, stream_invoke, verify)
+├── agent.py        # Lớp điều phối Agent (khởi tạo, chuẩn bị AgentContext, invoke, stream_invoke)
+├── graph.py        # Đồ thị LangGraph StateGraph (call_model, execute_tools, verify_answer)
 ├── model.py        # RequestOptions, nhận diện lỗi ngữ cảnh, adapter vLLM và init_chat_model
 ├── tool.py         # Tool, unpack_tool_output, StructuredTool và thực thi song song tool call
 ├── servers.py      # Adapter A2A server (Starlette) và HTTP chat server (FastAPI)

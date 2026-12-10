@@ -1,13 +1,12 @@
 """MCP client (STDIO, SSE, Streamable HTTP) và bộ nạp cấu hình chuẩn `.mcp.json`."""
 
 import json
-import logging
 import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
@@ -36,7 +35,7 @@ class MCPServerSpec:
     """Thông số đã kiểm tra và nội suy biến môi trường của một MCP server."""
 
     name: str
-    transport: str
+    transport: Literal["stdio", "sse", "http"]
     command: str | None = None
     args: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
@@ -201,7 +200,7 @@ def parse_mcp_servers_config(config_data: Mapping[str, Any]) -> list[MCPServerSp
                 url=_expand_env_vars(raw_url, server_name),
                 headers=_parse_string_map(raw_entry.get("headers"), "headers", server_name),
                 timeout=timeout,
-                sse_read_timeout=sse_read_timeout or _DEFAULT_SSE_READ_TIMEOUT,
+                sse_read_timeout=sse_read_timeout,
                 disabled=disabled,
             )
         )
@@ -233,14 +232,12 @@ async def create_mcp_client(spec: MCPServerSpec) -> "MCPClient":
             headers=spec.headers or None,
             sse_read_timeout=spec.sse_read_timeout,
         )
-    if spec.transport == "http":
-        return await StreamableHTTPMCPClient.create(
-            mcp_server_url=spec.url,
-            timeout=spec.timeout,
-            headers=spec.headers or None,
-            sse_read_timeout=spec.sse_read_timeout,
-        )
-    raise ValueError(f"MCP server '{spec.name}': không hỗ trợ transport '{spec.transport}'.")
+    return await StreamableHTTPMCPClient.create(
+        mcp_server_url=spec.url,
+        timeout=spec.timeout,
+        headers=spec.headers or None,
+        sse_read_timeout=spec.sse_read_timeout,
+    )
 
 
 class MCPClient:
@@ -431,8 +428,3 @@ class StreamableHTTPMCPClient(MCPClient):
             write_stream,
             f"Kết nối tới MCP server thất bại: {self.mcp_server_url}",
         )
-
-
-def log_disabled_mcp_server(server_name: str) -> None:
-    """Ghi log thông báo bỏ qua MCP server đang đặt cờ `disabled: true`."""
-    logging.info("⏭️ Bỏ qua MCP server đang tắt: %s", server_name)

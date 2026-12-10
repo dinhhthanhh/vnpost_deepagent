@@ -98,8 +98,6 @@ class CustomAgentExecutor(AgentExecutor):
             else:
                 final_payload = full_text
             await event_queue.enqueue_event(new_agent_text_message(final_payload))
-        except ContextLengthExceededError:
-            await event_queue.enqueue_event(new_agent_text_message(_EMPTY_OR_OVERFLOW_MESSAGE))
         except Exception:
             logging.error(traceback.format_exc())
             await event_queue.enqueue_event(new_agent_text_message(_INTERNAL_ERROR_MESSAGE))

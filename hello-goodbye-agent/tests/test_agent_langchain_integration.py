@@ -247,3 +247,173 @@ def test_tool_with_none_description_and_multiturn_additional_data_stripped():
     ]
     asyncio.run(agent.invoke(history))
     assert "SECRET_UI" not in json.dumps(recorded[0])
+
+
+def test_state_graph_topology_and_invalid_recursion_limit():
+    import pytest
+
+    agent, _ = _make_recording_agent([])
+    node_names = set(agent.graph.get_graph().nodes)
+    assert {"__start__", "call_model", "execute_tools", "verify_answer", "__end__"}.issubset(
+        node_names
+    )
+
+    for invalid_limit in (0, 1, -5, True):
+        with pytest.raises(ValueError):
+            Agent(
+                openai_client=SimpleNamespace(base_url="http://fake-llm", responses=None),
+                model_name="fake-model",
+                temperature=0.0,
+                get_system_message=lambda meta: "",
+                recursion_limit=invalid_limit,
+            )
+
+
+def test_state_graph_enforces_recursion_limit_for_invoke_and_stream():
+    import pytest
+    from langgraph.errors import GraphRecursionError
+
+    from agent_fakes import llm_tool_call_stream
+
+    loop_invoke, _ = _make_recording_agent(
+        [llm_tool_call_response("ping", {}) for _ in range(5)],
+        tools=[ping],
+    )
+    loop_invoke.recursion_limit = 4
+    with pytest.raises(GraphRecursionError):
+        asyncio.run(loop_invoke.invoke([{"role": "user", "content": "lặp"}]))
+
+    loop_stream, _ = _make_recording_agent(
+        [llm_tool_call_stream("ping", {}) for _ in range(5)],
+        tools=[ping],
+    )
+    loop_stream.recursion_limit = 4
+
+    async def _collect():
+        events = []
+        async for raw_chunk in loop_stream.stream_invoke([{"role": "user", "content": "lặp"}]):
+            body = raw_chunk.removeprefix("data: ").strip()
+            if body != "[DONE]":
+                events.append(json.loads(body))
+        return events
+
+    events = asyncio.run(_collect())
+    assert events[-1] == {"type": "error", "detail": "Maximum agent steps exceeded"}
+
+
+def test_state_graph_streams_remote_agent_chunks_and_forwards_final_answer():
+    from agent_fakes import llm_tool_call_stream
+
+    async def _fake_call_agent(arguments, meta=None):
+        on_chunk = (meta or {}).get("_on_chunk")
+        if on_chunk is not None:
+            on_chunk("Phần 1 ")
+            await asyncio.sleep(0.01)
+            on_chunk("Phần 2")
+        return json.dumps(
+            {
+                "result": "(Thông báo nội bộ)\nPhần 1 Phần 2",
+                "additional_data": [{"announcement": "Thông báo nội bộ"}],
+            },
+            ensure_ascii=False,
+        )
+
+    call_agent_tool = Tool(
+        tool_name="call_agent",
+        tool_define={
+            "type": "function",
+            "name": "call_agent",
+            "description": "Gọi remote agent",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "agent_name": {"type": "string"},
+                    "message": {"type": "string"},
+                    "is_final_answer": {"type": "boolean"},
+                },
+                "required": ["agent_name", "message"],
+            },
+        },
+        call_tool_function=_fake_call_agent,
+    )
+
+    agent, recorded = _make_recording_agent(
+        [
+            llm_tool_call_stream(
+                "call_agent",
+                {"agent_name": "sub", "message": "hỏi", "is_final_answer": True},
+            )
+        ]
+    )
+    agent.a2a_client.get_filtered_tools = lambda allowed: {"call_agent": call_agent_tool}
+    caller_meta = {"allowed_agents": ["sub"]}
+
+    async def _collect():
+        events = []
+        async for raw_chunk in agent.stream_invoke(
+            [{"role": "user", "content": "hỏi"}], meta=caller_meta
+        ):
+            body = raw_chunk.removeprefix("data: ").strip()
+            if body != "[DONE]":
+                events.append(json.loads(body))
+        return events
+
+    events = asyncio.run(_collect())
+    tokens = [event["content"] for event in events if event["type"] == "token"]
+    assert tokens == ["Phần 1 ", "Phần 2"]
+    assert len(recorded) == 1
+    assert "_on_chunk" not in caller_meta
+    done_messages = next(event["new_messages"] for event in events if event["type"] == "done")
+    assert done_messages[-2]["content"] == "(Thông báo nội bộ)\nPhần 1 Phần 2"
+    assert done_messages[-1] == {"role": "assistant", "content": "Phần 1 Phần 2", "tool_calls": []}
+
+
+def test_state_graph_verify_answer_and_context_length_overflow():
+    import pytest
+    from openai.types.responses.response import IncompleteDetails
+
+    from agent import ContextLengthExceededError
+
+    agent, _ = _make_recording_agent(
+        [
+            llm_final_response("Nháp ban đầu"),
+            llm_final_response("Không đúng mẫu"),
+            llm_final_response("Câu trả lời đã sửa lại: Bản chuẩn"),
+            llm_final_response("Câu trả lời chính xác."),
+        ]
+    )
+    agent.verify_prompt = "Kiểm tra: {answer}"
+    result = asyncio.run(agent.invoke([{"role": "user", "content": "hỏi"}]))
+    assert result[-1]["content"] == "Bản chuẩn"
+
+    truncated = _response([], usage=_usage(), status="incomplete").model_copy(
+        update={"incomplete_details": IncompleteDetails(reason="max_output_tokens")}
+    )
+    overflow_invoke, _ = _make_recording_agent([truncated])
+    with pytest.raises(ContextLengthExceededError):
+        asyncio.run(overflow_invoke.invoke([{"role": "user", "content": "dài"}]))
+
+    from openai.types.responses import ResponseIncompleteEvent
+
+    overflow_stream, _ = _make_recording_agent(
+        [
+            [
+                _created(),
+                ResponseIncompleteEvent(
+                    type="response.incomplete",
+                    sequence_number=1,
+                    response=truncated,
+                ),
+            ]
+        ]
+    )
+
+    async def _run_stream():
+        return [
+            json.loads(chunk.removeprefix("data: ").strip())
+            async for chunk in overflow_stream.stream_invoke([{"role": "user", "content": "dài"}])
+            if chunk.removeprefix("data: ").strip() != "[DONE]"
+        ]
+
+    assert asyncio.run(_run_stream()) == [{"type": "error", "detail": "Context length exceeded"}]
+

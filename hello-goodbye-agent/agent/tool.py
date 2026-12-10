@@ -182,48 +182,46 @@ async def execute_tool_call(
     try:
         parsed_arguments = json.loads(raw_arguments)
     except (json.JSONDecodeError, TypeError, ValueError):
+        parsed_arguments = None
+
+    if not isinstance(parsed_arguments, dict):
         content = f"Argument không hợp lệ: {raw_arguments}"
+    elif name not in structured_tools:
+        arguments = parsed_arguments
+        content = f"Tool {name} không tồn tại"
     else:
-        if not isinstance(parsed_arguments, dict):
-            content = f"Argument không hợp lệ: {raw_arguments}"
-        elif name not in structured_tools:
-            arguments = parsed_arguments
-            content = f"Tool {name} không tồn tại"
+        arguments = parsed_arguments
+        structured_tool = structured_tools[name]
+        if name == "call_agent":
+            try:
+                content, additional_data = await _invoke_structured_tool(
+                    structured_tool, tool_call.id, name, arguments
+                )
+            except Exception:
+                content = _TOOL_ERROR_MESSAGE
         else:
-            arguments = parsed_arguments
-            structured_tool = structured_tools[name]
-            if name == "call_agent":
+            # Truyền explicit `context=parent_span_context` để span tool là sibling của
+            # `generate-response` trong luồng A2A (khi current context rỗng).
+            with tracer.start_as_current_span(
+                f"call-tool {name}", context=parent_span_context
+            ) as span:
+                span.set_attribute("gen_ai.operation.name", "execute_tool")
+                span.set_attribute("gen_ai.tool.name", name)
+                span.set_attribute(
+                    "gen_ai.tool.call.arguments",
+                    json.dumps(arguments, ensure_ascii=False),
+                )
+                set_request_attributes(span, meta)
                 try:
                     content, additional_data = await _invoke_structured_tool(
                         structured_tool, tool_call.id, name, arguments
                     )
                 except Exception:
                     content = _TOOL_ERROR_MESSAGE
-            else:
-                # Truyền explicit `context=parent_span_context` để span tool là sibling của
-                # `generate-response` trong luồng A2A (khi current context rỗng).
-                with tracer.start_as_current_span(
-                    f"call-tool {name}", context=parent_span_context
-                ) as span:
-                    span.set_attribute("gen_ai.operation.name", "execute_tool")
-                    span.set_attribute("gen_ai.tool.name", name)
-                    span.set_attribute(
-                        "gen_ai.tool.call.arguments",
-                        json.dumps(arguments, ensure_ascii=False),
-                    )
-                    set_request_attributes(span, meta)
-                    try:
-                        content, additional_data = await _invoke_structured_tool(
-                            structured_tool, tool_call.id, name, arguments
-                        )
-                    except Exception:
-                        content = _TOOL_ERROR_MESSAGE
-                        span.set_attribute("gen_ai.tool.call.result", content)
-                        span.set_status(
-                            trace.Status(trace.StatusCode.ERROR, "Tool execution failed")
-                        )
-                    else:
-                        span.set_attribute("gen_ai.tool.call.result", content)
+                    span.set_attribute("gen_ai.tool.call.result", content)
+                    span.set_status(trace.Status(trace.StatusCode.ERROR, "Tool execution failed"))
+                else:
+                    span.set_attribute("gen_ai.tool.call.result", content)
 
     formatted_arguments = (
         json.dumps(arguments, ensure_ascii=False) if arguments is not None else raw_arguments
@@ -283,7 +281,7 @@ def extract_final_agent_forward(
     Phần announcement nội bộ (dùng để host LLM biết dữ liệu nào đã hiển thị cho người dùng ở
     các lượt chat sau) được gỡ bỏ khỏi bản trả trực tiếp.
     """
-    if result.name != "call_agent" or result.args is None or not result.args.get("is_final_answer"):
+    if result.name != "call_agent" or not result.args or not result.args.get("is_final_answer"):
         return None
 
     prefix = build_announcement_prefix(result.additional_data)

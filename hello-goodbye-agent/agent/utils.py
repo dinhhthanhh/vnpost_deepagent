@@ -152,13 +152,11 @@ def _unwrap_raw_arguments(raw_arguments: str) -> str:
 def _to_function_call(item: Mapping[str, Any], *, serialize_arguments: bool) -> FunctionCall:
     """Chuyển một mục `tool_calls` hoặc `invalid_tool_calls` của LangChain sang `FunctionCall`."""
     raw_arguments = item.get("args")
-    if serialize_arguments:
-        if isinstance(raw_arguments, Mapping) and set(raw_arguments.keys()) == {NON_DICT_ARGS_KEY}:
-            arguments = str(raw_arguments[NON_DICT_ARGS_KEY])
-        else:
-            arguments = json.dumps(raw_arguments or {}, ensure_ascii=False)
-    else:
-        arguments = str(raw_arguments or "")
+    arguments = (
+        json.dumps(raw_arguments or {}, ensure_ascii=False)
+        if serialize_arguments
+        else str(raw_arguments or "")
+    )
     return FunctionCall(
         id=str(item.get("id") or ""),
         function=FunctionCallFunction(
@@ -253,7 +251,8 @@ def to_model_messages(serialized_messages: Sequence[dict[str, Any]]) -> list[Any
 async def process_responses_stream(
     stream: Any,
     postprocess_func: Callable[[str], str],
-    print_output: bool = False,
+    on_text: Callable[[str], None] | None = None,
+    on_reasoning: Callable[[str], None] | None = None,
 ) -> tuple[str, dict[str, Any], float | None, float, dict[str, Any]]:
     """Tiêu thụ stream `AIMessageChunk` từ `model.astream()` và gom nội dung hoàn chỉnh.
 
@@ -263,7 +262,8 @@ async def process_responses_stream(
     Args:
         stream: Async iterator phát ra `AIMessageChunk`.
         postprocess_func: Hàm hậu xử lý văn bản trả lời sau khi kết thúc stream.
-        print_output: Có in dần từng phần văn bản ra stdout hay không.
+        on_text: Callback nhận ngay từng mảnh văn bản trả lời khi stream.
+        on_reasoning: Callback nhận ngay từng mảnh nội dung suy luận khi stream.
 
     Returns:
         tuple: `(reasoning_content, ai_message, first_response_time, end_response_time, stream_meta)`.
@@ -283,10 +283,12 @@ async def process_responses_stream(
             first_response_time = time.perf_counter()
 
         if text_delta:
-            if print_output:
-                print(text_delta, end="", flush=True)
+            if on_text is not None:
+                on_text(text_delta)
             message_content += text_delta
         if reasoning_delta:
+            if on_reasoning is not None:
+                on_reasoning(reasoning_delta)
             reasoning_content += reasoning_delta
 
         final_response = chunk if final_response is None else final_response + chunk
@@ -417,10 +419,10 @@ def extract_parent_span_context(meta: dict[str, Any]) -> Context | None:
 
 def extract_last_user_question(messages: Sequence[dict[str, Any]]) -> str:
     """Lấy nội dung tin nhắn `role == "user"` gần nhất trong hội thoại."""
-    for message in reversed(messages):
-        if message.get("role") == "user":
-            return message.get("content", "")
-    return ""
+    return next(
+        (message.get("content", "") for message in reversed(messages) if message.get("role") == "user"),
+        "",
+    )
 
 
 def genai_output_messages_json(message: dict[str, Any]) -> str:

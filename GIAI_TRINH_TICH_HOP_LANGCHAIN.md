@@ -4,7 +4,7 @@
 >
 > **Nguyên tắc thực hiện:** Sửa trực tiếp từ mã nguồn gốc `agent.template` (commit baseline `d8e18f2` trên nhánh `main` của `vnpost_deepagent`). Giữ nguyên 100% vỏ giao tiếp API (`/chat`, `/chat/stream`, `/a2a`, `/healthz`, `/terminology`), MCP Client/Server, A2A Client, MLflow, OpenTelemetry và toàn bộ bộ `tests/` hiện có.
 >
-> **Trạng thái mã nguồn hiện tại:** Sau hai hạng mục tích hợp model và công cụ bên dưới (số dòng trong hai mục đó phản ánh từng bước chuyển đổi ban đầu), tầng `hello-goodbye-agent/agent/` đã được tổ chức lại gọn về **7 file module** (chỉ thêm `model.py` và `servers.py`), chuẩn hóa comment/docstring thuần nghiệp vụ, sửa các lỗi tiềm ẩn và khóa `openai>=1.99.9,<2.30.0` trong `uv.lock`. Xem chi tiết cấu trúc, vị trí dòng hiện tại và kết quả kiểm thử Docker ở mục **Tái cấu trúc kiến trúc module & khóa phiên bản phụ thuộc** cuối tài liệu.
+> **Trạng thái mã nguồn hiện tại:** Sau các hạng mục tích hợp model, công cụ, cấu hình `.mcp.json` và vá lỗi `invalid_tool_calls`, tầng `hello-goodbye-agent/agent/` hiện gồm **8 file module** (cùng `__init__.py`), trong đó toàn bộ vòng lặp gọi LLM / thực thi tool / `verify_prompt` đã được hợp nhất vào đồ thị LangGraph **`StateGraph`** tại [agent/graph.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/graph.py), chuẩn hóa comment/docstring thuần nghiệp vụ và khóa `openai>=1.99.9,<2.30.0` trong `uv.lock`. Xem số dòng hiện tại, sơ đồ luồng `StateGraph` và kết quả kiểm chứng mới nhất ở mục **Tích hợp LangGraph `StateGraph` & tinh gọn mã nguồn** cuối tài liệu.
 
 ---
 
@@ -771,3 +771,75 @@ Trên 6 kịch bản đối chiếu (`invoke` non-stream, `invoke` stream + reas
 - **Kiểm tra tĩnh AST** (gồm cả `mcp_client.py`): không import thừa, không thiếu symbol, không vòng lặp phụ thuộc.
 - **Native `pytest` trong container `vnpost-deepagent`:** **`33 passed, 1 warning in 7.38s`** (22 test gốc + 11 test mới trong [tests/test_mcp_config.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/tests/test_mcp_config.py)).
 - **Live API trên `http://localhost:11003` (`healthy`, log xác nhận nạp `hello-goodbye` từ `.mcp.json`):** `POST /chat/` (`2.46s` câu hỏi thường, `3.11s` gọi `greet`), `POST /chat/stream` (`2.98s`, TTFT `0.52s`, `1.910` ký tự reasoning), `POST /chat/with_suggestions` (`4.52s`, `5` gợi ý), `POST /a2a/` (`1.20s`).
+
+---
+
+## XỬ LÝ `invalid_tool_calls` NHIỀU VÒNG & CHUẨN HÓA LOCAL `@tool` (COMMIT `60bcc5e`)
+
+Trước khi hợp nhất vòng lặp sang LangGraph, commit `60bcc5e` đã xử lý triệt để các trường hợp biên phát hiện khi đối chiếu chi tiết với `agent.template`:
+- **Ngăn `JSONDecodeError` ở lượt gọi LLM thứ 2:** Bổ sung `to_model_messages()` trong [agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) để chuyển lượt `assistant` chứa `tool_calls` sai JSON hoặc không phải `dict` sang `AIMessage(tool_calls=..., invalid_tool_calls=...)`.
+- **Bảo vệ tham số JSON không phải `dict` ở nhánh non-stream:** Thêm `NON_DICT_ARGS_KEY` và `_guard_non_dict_tool_arguments()` trong `adapt_openai_client()` (bao gồm `with_raw_response`) tại [agent/model.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/model.py), giải bọc tương ứng bằng `_unwrap_raw_arguments()` trong [agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py).
+- **Giữ nguyên chuỗi `arguments` lỗi khi streaming:** Bổ sung `_extract_raw_function_calls()` trong [agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) đọc trực tiếp các block `type == "function_call"` từ `response.content` (`output_version="responses/v1"`) để tránh partial JSON parser của `AIMessageChunk.__add__` biến `"{bad json"` thành `{}`.
+- **Chuẩn hóa hậu tố `<|...` từ nguồn:** Chuyển `normalize_tool_name()` sang [agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) và áp dụng ngay trong `_to_function_call()` (đồng thời import lại ở [agent/tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py)).
+- **Thống nhất mở bọc local `@tool`:** Các local `@tool` trả `dict` hoặc JSON dạng `{"result", "additional_data"}` đều đi qua `unpack_tool_output()` trong [agent/tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py) (giữ nguyên tool khai báo native `response_format="content_and_artifact"`).
+
+---
+
+## TÍCH HỢP LANGGRAPH `StateGraph` & TINH GỌN MÃ NGUỒN
+
+### 1. Kiến trúc đồ thị trạng thái (`agent/graph.py` — 355 dòng)
+- Thay toàn bộ 2 vòng lặp `while True` tách rời (trong `invoke()` và `stream_invoke()`) cùng cơ chế `asyncio.Queue` poll 50ms bằng **một đồ thị duy nhất** `StateGraph(state_schema=AgentState, context_schema=AgentContext)` trên **LangGraph `1.3.1`**, truyền phụ thuộc tĩnh theo từng request qua `Runtime[AgentContext]`.
+- Cập nhật state bất biến (tạo bản sao list mới ở mỗi node, không mutate trực tiếp `state`).
+- Đảm bảo ngưỡng chống lặp vô hạn qua `recursion_limit` (mặc định `DEFAULT_RECURSION_LIMIT = 50`, cho phép tối đa 24 vòng gọi tool liên tiếp).
+- Trong `stream_invoke()`, chạy `self.graph.astream(..., stream_mode=["custom", "values"])`: token/reasoning từ LLM, `tool_start`/`tool_result` và chunk streaming từ remote agent A2A (qua `AgentContext.emit_remote_chunk()` gắn vào `request_meta["_on_chunk"]`) được đẩy tức thời qua `runtime.stream_writer` mà không cần queue trung gian.
+
+```mermaid
+flowchart TD
+    StartNode(["START"]) --> CallModel["call_model (_call_model_node)"]
+    CallModel -->|"pending_tool_calls != []"| ExecTools["execute_tools (_execute_tools_node)"]
+    CallModel -->|"Khong stream va co verify_prompt"| Verify["verify_answer (_verify_answer_node)"]
+    CallModel -->|"Khong con tool / verify"| EndNode(["END"])
+    ExecTools -->|"should_stop = False"| CallModel
+    ExecTools -->|"should_stop = True (is_final_answer)"| EndNode
+    Verify -->|"should_stop = False (can sua / sai dinh dang)"| CallModel
+    Verify -->|"should_stop = True (hop le)"| EndNode
+```
+
+### 2. Ánh xạ thành phần trong `agent/graph.py` & các module đã cập nhật
+
+| Thành phần trong [agent/graph.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/graph.py) | Vị trí | Vai trò |
+| :--- | :---: | :--- |
+| `DEFAULT_RECURSION_LIMIT` | `L34` | Giới hạn mặc định `50` bước đồ thị mỗi request. |
+| `AgentState` | `L40` | `TypedDict` chứa `messages`, `new_messages`, `pending_tool_calls`, `verified_answer`, `should_stop`, `step_logs`. |
+| `AgentContext` | `L52` | `dataclass` giữ phụ thuộc tĩnh theo request (`model`, `options`, `structured_tools`, `request_meta`, `parent_span_context`, `tracer`, `logger`, `stream_writer`...) và phương thức `emit_remote_chunk()`. |
+| `_format_assistant_for_history()` | `L81` | Đính khối `<think>...</think>` vào bản lưu lịch sử gửi LLM khi có `reasoning_content`. |
+| `_call_model_node()` | `L94` | Nạp gợi ý thuật ngữ, chuyển đổi `to_model_messages()`, gọi `model.astream()` hoặc `model.ainvoke()`, phát event `token`/`reasoning` qua `stream_writer`, ghi span `generate-response` và chuyển lỗi tràn ngữ cảnh sang `ContextLengthExceededError`. |
+| `_execute_tools_node()` | `L219` | Gắn tạm `context.stream_writer` (giải phóng trong `finally`), phát `tool_start`, chạy song song `execute_tool_calls()`, phát `tool_result` (hoặc ghi `step_logs`), và đặt `should_stop = True` khi chuyển tiếp `is_final_answer`. |
+| `_verify_answer_node()` | `L281` | Kiểm chứng / yêu cầu hiệu chỉnh câu trả lời theo `verify_prompt` ở chế độ non-stream. |
+| `_route_after_model()` | `L311` | Rẽ nhánh sang `execute_tools`, `verify_answer` hoặc `END`. |
+| `_route_continue_or_end()` | `L323` | Trả về `END` khi `should_stop` bật, ngược lại quay về `call_model`. |
+| `build_agent_graph()` | `L328` | Khai báo node, conditional edges và biên dịch đồ thị `StateGraph`. |
+
+Cập nhật đi kèm ở tầng điều phối và tiện ích:
+- **[agent/agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py) (`422` dòng):** Biên dịch `self.graph = build_agent_graph()` đúng 1 lần trong `__init__()`, kiểm tra `recursion_limit` (số nguyên `>= 2`, từ chối `bool`), hợp nhất chuẩn bị execution trong `_prepare_execution()` (gắn `request_meta["_on_chunk"] = context.emit_remote_chunk` cho luồng stream). `invoke()` gọi `self.graph.ainvoke(...)`; `stream_invoke()` gọi `self.graph.astream(..., stream_mode=["custom", "values"])` và ánh xạ `ContextLengthExceededError` → `{"type": "error", "detail": "Context length exceeded"}`, `GraphRecursionError` → `{"type": "error", "detail": "Maximum agent steps exceeded"}`. Vẫn re-export `ContextLengthExceededError`, `_set_genai_request_params`, `_set_genai_usage` qua `__all__`.
+- **[agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) (`587` dòng):** Bổ sung callback tùy chọn `on_text` và `on_reasoning` cho `process_responses_stream()` để dùng chung luồng đọc chunk cho cả `invoke()` và `stream_invoke()`.
+- **[agent/README.md](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/README.md):** Cập nhật cây thư mục và mô tả `graph.py`.
+- **[tests/test_agent_langchain_integration.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/tests/test_agent_langchain_integration.py):** Bổ sung 4 test cho `StateGraph` (`test_state_graph_topology_and_invalid_recursion_limit`, `test_state_graph_enforces_recursion_limit_for_invoke_and_stream`, `test_state_graph_streams_remote_agent_chunks_and_forwards_final_answer`, `test_state_graph_verify_answer_and_context_length_overflow`).
+
+### 3. Rà soát & tinh gọn code thừa / nhánh không xảy ra (`-53` dòng ròng)
+- **[agent/mcp_client.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/mcp_client.py) (`430` dòng):** Xóa wrapper 1 dòng `log_disabled_mcp_server()` cùng `import logging` thừa; siết kiểu `MCPServerSpec.transport: Literal["stdio", "sse", "http"]`; bỏ `or _DEFAULT_SSE_READ_TIMEOUT` dư thừa; gom nhánh `raise ValueError` cuối không thể chạm tới trong `create_mcp_client()` thành `else:`.
+- **[agent/graph.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/graph.py) (`355` dòng):** Bỏ trường `record_step_logs` trùng lặp (`not emit_stream_events`); xóa 2 setter 1 dòng `bind_stream_writer()` / `clear_stream_writer()` và điều kiện dư `self.emit_stream_events and` trong `emit_remote_chunk()`; gộp `try/except APIStatusError` và lời gọi `set_generation_response_attributes()` trùng nhau trong `_call_model_node()`; rút gọn `reasoning_content.strip()`; bỏ lời gọi/import `normalize_tool_name()` dư trong `_execute_tools_node()`; bỏ đối số `print_output=False`.
+- **[agent/agent.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/agent.py) (`422` dòng):** Ghi thẳng `logging.info("⏭️ Bỏ qua MCP server đang tắt: %s", spec.name)` và bỏ truyền `record_step_logs`.
+- **[agent/utils.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/utils.py) (`587` dòng):** Bỏ nhánh `NON_DICT_ARGS_KEY` không thể chạm tới trong `_to_function_call()` (đã xử lý ở `_extract_raw_function_calls()`); bỏ tham số/nhánh chết `print_output: bool = False` ở `process_responses_stream()`; rút gọn `extract_last_user_question()` bằng `next(...)`.
+- **[agent/model.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/model.py) (`284` dòng):** Thay `getattr(error, "status_code", None)` bằng `error.status_code`; thay `extra_body.setdefault(...)` không cần thiết bằng phép gán trực tiếp trong `build_responses_params()`.
+- **[agent/tool.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/tool.py) (`288` dòng):** Gộp nhánh trùng `f"Argument không hợp lệ: {raw_arguments}"` trong `execute_tool_call()`; rút gọn điều kiện `not result.args or not result.args.get("is_final_answer")` trong `extract_final_agent_forward()`.
+- **[agent/servers.py](file:///C:/Users/admin/Downloads/vnpost_deepagent/hello-goodbye-agent/agent/servers.py) (`174` dòng):** Xóa khối `except ContextLengthExceededError:` không thể chạm tới trong `CustomAgentExecutor.execute()` (vì `stream_invoke()` đã chặn và phát sự kiện SSE `error`).
+
+Tổng kích thước hiện tại của `hello-goodbye-agent/agent/`: `__init__.py` (`7`), `a2a_client.py` (`509`, giữ nguyên), `agent.py` (`422`), `graph.py` (`355`), `mcp_client.py` (`430`), `model.py` (`284`), `servers.py` (`174`), `tool.py` (`288`), `utils.py` (`587`). Đồ thị phụ thuộc giữ một chiều (không vòng lặp): `model.py` → `utils.py` → `tool.py` → `mcp_client.py` / `a2a_client.py`; `model.py` → `servers.py`; `model.py` / `tool.py` / `utils.py` → `graph.py`; tất cả → `agent.py` → `__init__.py`.
+
+### 4. Kết quả kiểm chứng
+- **Kiểm tra tĩnh AST (sau bước tinh gọn):** `STATIC_AUDIT_PASSED` — không import thừa (ngoại trừ `a2a_client.py` giữ nguyên), không thiếu symbol import tương đối, đồ thị phụ thuộc không vòng lặp, không có nhãn tiến độ/phiên bản trong comment hoặc docstring.
+- **Native `pytest` trong container `vnpost-deepagent` (sau bước tinh gọn — `pytest-9.2.0`, Python `3.13.18`):** **`42 passed, 1 warning in 7.80s`** (warning từ `a2a-sdk`: `DeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE'`).
+- **Đối chiếu `agent.template` & live Docker API (chạy trên bản `StateGraph` ngay trước lượt dọn `-53` dòng code thừa):**
+  - 6 kịch bản đối chiếu (`invoke_non_stream`, `invoke_stream_reasoning`, `stream_invoke`, `invoke_final_agent`, `stream_final_agent`, `invoke_verify`): **`0 diff`** cho JSON đầu ra, chuỗi sự kiện SSE và span `generate-response`.
+  - Live API trên `http://localhost:11003`: `ALL_LIVE_DOCKER_CHECKS_PASSED` (`GET /healthz`, `GET /terminology`, `POST /chat/` câu thường `3.51s` và `greet` `2.96s` có `additional_data=1`, `POST /chat/stream` `3.06s` / TTFT `0.65s` / `1.910` ký tự reasoning, `POST /chat/with_suggestions` `4.50s` / `5` gợi ý, `GET /a2a/.well-known/agent-card.json`, `POST /a2a/` `1.15s`).
